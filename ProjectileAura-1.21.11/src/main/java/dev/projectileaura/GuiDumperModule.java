@@ -66,7 +66,7 @@ public class GuiDumperModule extends Module {
     private Path outputFile;
 
     public GuiDumperModule() {
-        super(ProjectileAuraAddon.CATEGORY, "gui-dumper",
+        super(ProjectileAuraAddon.UTILITIES, "gui-dumper",
             "Read all item lore in an open GUI, automatically copying and saving every scanned page.");
     }
 
