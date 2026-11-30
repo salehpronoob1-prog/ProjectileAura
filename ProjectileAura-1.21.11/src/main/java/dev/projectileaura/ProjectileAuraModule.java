@@ -7,15 +7,18 @@ import meteordevelopment.meteorclient.systems.friends.Friends;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.player.PlayerUtils;
 import meteordevelopment.orbit.EventHandler;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** ProjectileAura 0.3: closest-first projectile combat with periodic recovery scan. */
+/** Projectile combat with ordered name priorities and closest-first selection within each priority. */
 public class ProjectileAuraModule extends Module {
     private final SettingGroup physics = settings.getDefaultGroup();
     private final SettingGroup targeting = settings.createGroup("Targeting");
@@ -42,9 +45,15 @@ public class ProjectileAuraModule extends Module {
         .name("entities").description("Select the types of entities to target.")
         .onlyAttackable().defaultValue(EntityType.SKELETON).build());
 
-    private final Setting<String> nameContains = targeting.add(new StringSetting.Builder()
-        .name("name-contains").description("Optional, case-insensitive target name filter.")
-        .defaultValue("").build());
+    // Retain the old setting only to migrate existing saved configurations.
+    private final Setting<String> legacyNameContains = targeting.add(new StringSetting.Builder()
+        .name("name-contains").description("Legacy name filter; migrated automatically.")
+        .defaultValue("").visible(() -> false).build());
+
+    private final Setting<List<String>> namePriorities = targeting.add(new StringListSetting.Builder()
+        .name("name-contains-priority")
+        .description("Ordered name filters: top entry has highest priority. Empty list targets any selected entity type.")
+        .defaultValue(new ArrayList<>()).build());
 
     private final Setting<Double> range = targeting.add(new DoubleSetting.Builder()
         .name("target-range").description("Maximum target distance; type numbers beyond slider range.")
@@ -79,7 +88,7 @@ public class ProjectileAuraModule extends Module {
         .onSliderRelease().build());
 
     private final Setting<Boolean> autoFire = attack.add(new BoolSetting.Builder()
-        .name("auto-fire").description("Automatically left-click when correctly aimed at the nearest valid enemy.")
+        .name("auto-fire").description("Automatically left-click when correctly aimed at the highest-priority valid enemy.")
         .defaultValue(true).build());
 
     private final Setting<Boolean> fireInGuis = attack.add(new BoolSetting.Builder()
@@ -105,8 +114,26 @@ public class ProjectileAuraModule extends Module {
 
     public boolean matchesSelectedEntity(LivingEntity entity) {
         if (entity == null || !entity.isAlive() || !entities.get().contains(entity.getType())) return false;
-        String filter = nameContains.get().trim().toLowerCase(Locale.ROOT);
-        return filter.isEmpty() || entity.getName().getString().toLowerCase(Locale.ROOT).contains(filter);
+        return namePriority(entity, normalizedNamePriorities()) != Integer.MAX_VALUE;
+    }
+
+    private List<String> normalizedNamePriorities() {
+        List<String> filters = new ArrayList<>();
+        for (String entry : namePriorities.get()) {
+            if (entry == null) continue;
+            String filter = entry.trim().toLowerCase(Locale.ROOT);
+            if (!filter.isEmpty()) filters.add(filter);
+        }
+        return filters;
+    }
+
+    private static int namePriority(LivingEntity entity, List<String> filters) {
+        if (filters.isEmpty()) return 0;
+        String name = entity.getName().getString().toLowerCase(Locale.ROOT);
+        for (int i = 0; i < filters.size(); i++) {
+            if (name.contains(filters.get(i))) return i;
+        }
+        return Integer.MAX_VALUE;
     }
 
     private static final long SAFETY_RESCAN_NANOS = 30_000_000_000L;
@@ -118,6 +145,19 @@ public class ProjectileAuraModule extends Module {
     public ProjectileAuraModule() {
         super(ProjectileAuraAddon.CATEGORY, "projectile-aura",
             "Stable aiming for custom arrow weapons, with adjustable projectile physics.");
+    }
+
+    @Override public Module fromTag(CompoundTag tag) {
+        // Settings absent from old profiles must not inherit another profile's names.
+        legacyNameContains.set("");
+        namePriorities.set(new ArrayList<>());
+        super.fromTag(tag);
+        String oldFilter = legacyNameContains.get().trim();
+        if (namePriorities.get().isEmpty() && !oldFilter.isEmpty()) {
+            namePriorities.set(new ArrayList<>(List.of(oldFilter)));
+        }
+        legacyNameContains.set("");
+        return this;
     }
 
     @Override public void onActivate() {
@@ -133,35 +173,39 @@ public class ProjectileAuraModule extends Module {
         fireTimer = 0;
     }
 
-    private boolean validTarget(LivingEntity entity, String filter, double limitSquared) {
+    private boolean validTarget(LivingEntity entity, double limitSquared) {
         if (entity == mc.player || !entity.isAlive() || !entities.get().contains(entity.getType())) return false;
         if (mc.player.distanceToSqr(entity) > limitSquared) return false;
-        if (!filter.isEmpty() && !entity.getName().getString().toLowerCase(Locale.ROOT).contains(filter)) return false;
         if (entity instanceof Player player && (player.isCreative() || !Friends.get().shouldAttack(player))) return false;
         return !requireSight.get() || PlayerUtils.canSeeEntity(entity);
     }
 
     /**
-     * Always scans ALL loaded/renderable candidates to select the closest valid entity.
-     * Using squared distance avoids unnecessary square roots and ensures consistent order.
+     * Scan once per tick. List order wins over distance; within the same
+     * priority, choose the nearest valid entity with a deterministic tie-break.
      */
-    private LivingEntity selectClosestTarget(String filter, double limitSquared) {
+    private LivingEntity selectPriorityTarget(List<String> filters, double limitSquared) {
         LivingEntity nearest = null;
-        double best = Double.POSITIVE_INFINITY;
+        int bestPriority = Integer.MAX_VALUE;
+        double bestDistance = Double.POSITIVE_INFINITY;
 
         for (var entity : mc.level.entitiesForRendering()) {
-            if (!(entity instanceof LivingEntity living) || !validTarget(living, filter, limitSquared)) continue;
+            if (!(entity instanceof LivingEntity living)) continue;
+            if (living == mc.player || !living.isAlive() || !entities.get().contains(living.getType())) continue;
 
+            int priority = namePriority(living, filters);
+            if (priority == Integer.MAX_VALUE || priority > bestPriority) continue;
             double distance = mc.player.distanceToSqr(living);
-            if (!Double.isFinite(distance)) continue;
+            if (!Double.isFinite(distance) || distance > limitSquared) continue;
 
-            // Deterministic tie-break to avoid toggling rapidly between equidistant mobs.
-            if (distance < best - 1e-7 ||
-                (Math.abs(distance - best) <= 1e-7 &&
-                 (nearest == null || living.getId() < nearest.getId()))) {
-                nearest = living;
-                best = distance;
-            }
+            boolean better = priority < bestPriority || distance < bestDistance - 1e-7 ||
+                (Math.abs(distance - bestDistance) <= 1e-7 &&
+                 (nearest == null || living.getId() < nearest.getId()));
+            if (!better || !validTarget(living, limitSquared)) continue;
+
+            nearest = living;
+            bestPriority = priority;
+            bestDistance = distance;
         }
         return nearest;
     }
@@ -172,7 +216,7 @@ public class ProjectileAuraModule extends Module {
             return;
         }
 
-        String filter = nameContains.get().trim().toLowerCase(Locale.ROOT);
+        List<String> filters = normalizedNamePriorities();
         double limitSquared = range.get() * range.get();
         if (!Double.isFinite(limitSquared)) { resetTarget(); return; }
 
@@ -186,7 +230,7 @@ public class ProjectileAuraModule extends Module {
             nextSafetyRescan = now + SAFETY_RESCAN_NANOS;
         }
 
-        LivingEntity target = selectClosestTarget(filter, limitSquared);
+        LivingEntity target = selectPriorityTarget(filters, limitSquared);
         if (target != previousTarget) {
             smoothedMotion = Vec3.ZERO;
             fireTimer = 0;
