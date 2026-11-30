@@ -120,7 +120,7 @@ public class SpawnReturnModule extends Module {
     }
 
     public SpawnReturnModule() {
-        super(ProjectileAuraAddon.CATEGORY, "spawn-return",
+        super(ProjectileAuraAddon.UTILITIES, "spawn-return",
             "Return home after death or leaving a checkpoint, when enemies and combat cooldown permit.");
     }
 
