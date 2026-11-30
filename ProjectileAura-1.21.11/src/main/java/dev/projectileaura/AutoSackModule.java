@@ -42,7 +42,7 @@ public class AutoSackModule extends Module {
     private AbstractContainerScreen<?> pendingCloseScreen;
 
     public AutoSackModule() {
-        super(ProjectileAuraAddon.CATEGORY, "auto-sack",
+        super(ProjectileAuraAddon.UTILITIES, "auto-sack",
             "Periodically open /sack and click the Insert Inventory hopper.");
     }
 
