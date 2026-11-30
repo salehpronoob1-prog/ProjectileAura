@@ -24,7 +24,7 @@ public class OffhandAutoFishModule extends Module {
     private final OffhandAutoFishing fishing = new OffhandAutoFishing();
 
     public OffhandAutoFishModule() {
-        super(ProjectileAuraAddon.CATEGORY, "offhand-auto-fish",
+        super(ProjectileAuraAddon.UTILITIES, "offhand-auto-fish",
             "Fish using a rod in your offhand while keeping your bow in the main hand.");
     }
 
