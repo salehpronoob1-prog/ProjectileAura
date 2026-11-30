@@ -108,7 +108,7 @@ public class DisconnectModule extends Module {
     private int failedConnections;
 
     public DisconnectModule() {
-        super(ProjectileAuraAddon.CATEGORY, "disconnect",
+        super(ProjectileAuraAddon.UTILITIES, "disconnect",
             "Reconnect after disconnections, and recover from the Minehut lobby using reconnect or /join.");
         // Keep listening and ticking on disconnected and multiplayer screens.
         runInMainMenu = true;
