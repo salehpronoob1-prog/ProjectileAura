@@ -27,6 +27,7 @@ public class ProjectileAuraAddon extends MeteorAddon {
         Modules.get().add(new SafeFlightModule());
         Modules.get().add(new CloseGuiModule());
         Modules.get().add(new MacroCheckModule());
+        Modules.get().add(new AutoKeyHoldModule());
     }
     @Override public String getPackage() { return "dev.projectileaura"; }
 }
