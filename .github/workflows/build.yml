@@ -3,7 +3,7 @@ name: Build ProjectileAura
 
 on:
   push:
-    branches: [main, feature/combined-fishing-smartnuker]
+    branches: [main, feature/combined-fishing-smartnuker, feature/auto-key-hold]
   pull_request:
     branches: [main]
   workflow_dispatch:
