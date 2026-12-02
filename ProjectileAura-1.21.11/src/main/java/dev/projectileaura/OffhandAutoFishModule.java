@@ -28,6 +28,25 @@ public class OffhandAutoFishModule extends Module {
         .min(0.02)
         .sliderRange(0.02, 0.25)
         .build());
+    private final Setting<Integer> searchRadius = general.add(
+    new IntSetting.Builder()
+        .name("water-search-radius")
+        .description("Horizontal radius in blocks used to search for water.")
+        .defaultValue(16)
+        .min(1)
+        .sliderRange(1, 64)
+        .build()
+);
+
+private final Setting<Integer> searchHeight = general.add(
+    new IntSetting.Builder()
+        .name("water-search-height")
+        .description("Vertical distance in blocks above and below you.")
+        .defaultValue(4)
+        .min(1)
+        .sliderRange(1, 32)
+        .build()
+);
 
     private final OffhandAutoFishing fishing = new OffhandAutoFishing();
 
