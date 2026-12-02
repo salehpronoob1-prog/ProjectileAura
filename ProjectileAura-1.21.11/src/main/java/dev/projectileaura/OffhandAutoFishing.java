@@ -1,3 +1,4 @@
+
 package dev.projectileaura;
 
 import net.minecraft.client.Minecraft;
@@ -11,8 +12,6 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 final class OffhandAutoFishing {
-    private static final int SEARCH_RADIUS = 16;
-    private static final int SEARCH_HEIGHT = 4;
     private static final double MAX_RANGE_SQUARED = 32.0 * 32.0;
 
     private int recastCooldown;
@@ -25,7 +24,14 @@ final class OffhandAutoFishing {
         hadHook = false;
     }
 
-    void tick(Minecraft mc, boolean enabled, int recastDelay, double biteThreshold) {
+    void tick(
+        Minecraft mc,
+        boolean enabled,
+        int recastDelay,
+        double biteThreshold,
+        int searchRadius,
+        int searchHeight
+    ) {
         if (!enabled || mc.player == null || mc.level == null
             || mc.gameMode == null || mc.getConnection() == null
             || !mc.player.getOffhandItem().is(Items.FISHING_ROD)) {
@@ -46,10 +52,9 @@ final class OffhandAutoFishing {
             }
 
             if (recastCooldown == 0 && mc.screen == null) {
-                castAtWater(mc);
+                castAtWater(mc, searchRadius, searchHeight);
                 recastCooldown = 10;
             }
-
             return;
         }
 
@@ -61,7 +66,6 @@ final class OffhandAutoFishing {
             && hook.getDeltaMovement().y < -biteThreshold
             && mc.screen == null) {
 
-            // Reel in without changing rotation.
             useOffhandRod(mc);
 
             hookAge = 0;
@@ -69,7 +73,11 @@ final class OffhandAutoFishing {
         }
     }
 
-    private static void castAtWater(Minecraft mc) {
+    private static void castAtWater(
+        Minecraft mc,
+        int searchRadius,
+        int searchHeight
+    ) {
         var player = mc.player;
         var level = mc.level;
 
@@ -79,9 +87,9 @@ final class OffhandAutoFishing {
         BlockPos bestWater = null;
         double bestDistance = Double.MAX_VALUE;
 
-        for (int x = -SEARCH_RADIUS; x <= SEARCH_RADIUS; x++) {
-            for (int z = -SEARCH_RADIUS; z <= SEARCH_RADIUS; z++) {
-                for (int y = -SEARCH_HEIGHT; y <= SEARCH_HEIGHT; y++) {
+        for (int x = -searchRadius; x <= searchRadius; x++) {
+            for (int z = -searchRadius; z <= searchRadius; z++) {
+                for (int y = -searchHeight; y <= searchHeight; y++) {
                     BlockPos pos = origin.offset(x, y, z);
 
                     if (!level.getFluidState(pos).is(FluidTags.WATER)) {
@@ -101,7 +109,6 @@ final class OffhandAutoFishing {
                         continue;
                     }
 
-                    // Ignore water that is blocked by solid terrain.
                     HitResult hit = level.clip(new ClipContext(
                         eye,
                         target,
@@ -120,7 +127,6 @@ final class OffhandAutoFishing {
             }
         }
 
-        // Don't throw the rod if no reachable water was found.
         if (bestWater == null) return;
 
         Vec3 target = new Vec3(
@@ -147,11 +153,9 @@ final class OffhandAutoFishing {
         );
 
         try {
-            // Temporarily aim at the selected water block.
             player.setYRot(yaw);
             player.setXRot(pitch);
 
-            // Send rotation to the server before casting.
             mc.getConnection().send(
                 new ServerboundMovePlayerPacket.Rot(
                     yaw, pitch, player.onGround(), player.horizontalCollision
@@ -161,7 +165,6 @@ final class OffhandAutoFishing {
             useOffhandRod(mc);
 
         } finally {
-            // Restore the original rotation immediately.
             player.setYRot(originalYaw);
             player.setXRot(originalPitch);
 
