@@ -49,8 +49,15 @@ public class OffhandAutoFishModule extends Module {
         fishing.reset();
     }
 
-    @EventHandler
-    private void onTick(TickEvent.Post event) {
-        fishing.tick(mc, true, recastDelay.get(), biteThreshold.get());
-    }
+   @EventHandler
+private void onTick(TickEvent.Post event) {
+    fishing.tick(
+        mc,
+        true,
+        recastDelay.get(),
+        biteThreshold.get(),
+        searchRadius.get(),
+        searchHeight.get()
+    );
+}
 }
