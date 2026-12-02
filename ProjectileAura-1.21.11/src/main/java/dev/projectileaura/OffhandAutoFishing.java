@@ -1,4 +1,3 @@
-
 package dev.projectileaura;
 
 import net.minecraft.client.Minecraft;
@@ -48,7 +47,9 @@ final class OffhandAutoFishing {
 
             if (recastCooldown == 0 && mc.screen == null) {
                 castAtWater(mc);
+                recastCooldown = 10;
             }
+
             return;
         }
 
@@ -173,8 +174,6 @@ final class OffhandAutoFishing {
                 )
             );
         }
-
-        recastCooldown = 10;
     }
 
     private static void useOffhandRod(Minecraft mc) {
