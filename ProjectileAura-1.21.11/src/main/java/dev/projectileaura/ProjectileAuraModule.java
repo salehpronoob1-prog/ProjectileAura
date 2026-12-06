@@ -77,6 +77,10 @@ public class ProjectileAuraModule extends Module {
     private final Setting<Boolean> requireSight = targeting.add(new BoolSetting.Builder()
         .name("require-line-of-sight").description("Avoid locking onto entities hidden behind walls.")
         .defaultValue(true).build());
+    private final Setting<Boolean> highestHpPriority = targeting.add(new BoolSetting.Builder()
+    .name("highest-hp-priority")
+    .description("Prioritize entities with the highest current HP over closer entities.")
+    .defaultValue(false).build());
 
     private final Setting<Boolean> aim = rotation.add(new BoolSetting.Builder()
         .name("auto-aim").description("Turn toward the calculated projectile intercept.")
@@ -184,31 +188,52 @@ public class ProjectileAuraModule extends Module {
      * Scan once per tick. List order wins over distance; within the same
      * priority, choose the nearest valid entity with a deterministic tie-break.
      */
-    private LivingEntity selectPriorityTarget(List<String> filters, double limitSquared) {
-        LivingEntity nearest = null;
-        int bestPriority = Integer.MAX_VALUE;
-        double bestDistance = Double.POSITIVE_INFINITY;
+   
+private LivingEntity selectPriorityTarget(List<String> filters, double limitSquared) {
+    LivingEntity nearest = null;
+    int bestPriority = Integer.MAX_VALUE;
+    double bestDistance = Double.POSITIVE_INFINITY;
+    float bestHealth = Float.NEGATIVE_INFINITY;
 
-        for (var entity : mc.level.entitiesForRendering()) {
-            if (!(entity instanceof LivingEntity living)) continue;
-            if (living == mc.player || !living.isAlive() || !entities.get().contains(living.getType())) continue;
+    for (var entity : mc.level.entitiesForRendering()) {
+        if (!(entity instanceof LivingEntity living)) continue;
+        if (living == mc.player || !living.isAlive() || !entities.get().contains(living.getType())) continue;
 
-            int priority = namePriority(living, filters);
-            if (priority == Integer.MAX_VALUE || priority > bestPriority) continue;
-            double distance = mc.player.distanceToSqr(living);
-            if (!Double.isFinite(distance) || distance > limitSquared) continue;
+        int priority = namePriority(living, filters);
+        if (priority == Integer.MAX_VALUE || priority > bestPriority) continue;
 
-            boolean better = priority < bestPriority || distance < bestDistance - 1e-7 ||
-                (Math.abs(distance - bestDistance) <= 1e-7 &&
-                 (nearest == null || living.getId() < nearest.getId()));
-            if (!better || !validTarget(living, limitSquared)) continue;
+        double distance = mc.player.distanceToSqr(living);
+        if (!Double.isFinite(distance) || distance > limitSquared) continue;
+        if (!validTarget(living, limitSquared)) continue;
 
-            nearest = living;
-            bestPriority = priority;
-            bestDistance = distance;
+        float health = living.getHealth();
+
+        boolean better;
+
+        if (priority < bestPriority) {
+            better = true;
+        } else if (highestHpPriority.get() && health > bestHealth) {
+            better = true;
+        } else if ((!highestHpPriority.get() || health == bestHealth)
+            && (distance < bestDistance - 1e-7
+            || (Math.abs(distance - bestDistance) <= 1e-7
+            && (nearest == null || living.getId() < nearest.getId())))) {
+            better = true;
+        } else {
+            better = false;
         }
-        return nearest;
+
+        if (!better) continue;
+
+        nearest = living;
+        bestPriority = priority;
+        bestDistance = distance;
+        bestHealth = health;
     }
+
+    return nearest;
+}
+
 
     @EventHandler private void onTick(TickEvent.Pre event) {
         if (mc.player == null || mc.level == null) {
