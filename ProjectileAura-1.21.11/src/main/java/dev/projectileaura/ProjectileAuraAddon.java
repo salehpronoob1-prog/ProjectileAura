@@ -2,6 +2,7 @@ package dev.projectileaura;
 
 import meteordevelopment.meteorclient.addons.MeteorAddon;
 import meteordevelopment.meteorclient.systems.modules.Category;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 
 public class ProjectileAuraAddon extends MeteorAddon {
@@ -15,6 +16,7 @@ public class ProjectileAuraAddon extends MeteorAddon {
 
     @Override public void onInitialize() {
         Modules.get().add(new ProjectileAuraModule());
+        Modules.get().add(new PacketSneakModule());
         Modules.get().add(new PetBattleModule());
         Modules.get().add(new AutoSlayerModule());
         Modules.get().add(new MiningAuraModule());
@@ -28,5 +30,6 @@ public class ProjectileAuraAddon extends MeteorAddon {
         Modules.get().add(new CloseGuiModule());
         Modules.get().add(new MacroCheckModule());
     }
+
     @Override public String getPackage() { return "dev.projectileaura"; }
 }
