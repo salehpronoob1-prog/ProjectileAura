@@ -11,6 +11,7 @@ import meteordevelopment.meteorclient.settings.SettingGroup;
 import meteordevelopment.meteorclient.settings.StringListSetting;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.Utils;
+import meteordevelopment.meteorclient.utils.player.PlayerUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.EntityType;
@@ -48,6 +49,10 @@ public final class EntityFollowModule extends Module {
     private final Setting<List<String>> namePriorities = targeting.add(new StringListSetting.Builder()
         .name("name-priority").description("Ordered name filters. First entry has highest priority; empty means any selected entity.")
         .defaultValue(new ArrayList<>()).build());
+
+    private final Setting<Boolean> requireSight = targeting.add(new BoolSetting.Builder()
+        .name("require-line-of-sight").description("Only select entities that are currently visible without blocks obstructing the view.")
+        .defaultValue(true).build());
 
     private final Setting<Double> range = targeting.add(new DoubleSetting.Builder()
         .name("range").description("Maximum target detection distance in blocks.")
@@ -143,6 +148,7 @@ public final class EntityFollowModule extends Module {
     private boolean allowed(LivingEntity entity, List<String> filters) {
         if (entity == null || entity == mc.player || !entity.isAlive() || entity.isRemoved()) return false;
         if (!entities.get().contains(entity.getType())) return false;
+        if (requireSight.get() && !PlayerUtils.canSeeEntity(entity)) return false;
         return namePriority(entity, filters) != Integer.MAX_VALUE;
     }
 
