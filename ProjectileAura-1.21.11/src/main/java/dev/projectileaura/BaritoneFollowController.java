@@ -38,8 +38,8 @@ final class BaritoneFollowController {
                 Constructor<?> constructor = goalNearClass.getConstructor(BlockPos.class, int.class);
                 Object goal = constructor.newInstance(destination, 2);
 
-                Method setGoalAndPath = customGoalProcess.getClass().getMethod(
-                    "setGoalAndPath", goalInterface);
+                Class<?> processInterface = Class.forName("baritone.api.process.ICustomGoalProcess");
+                Method setGoalAndPath = processInterface.getMethod("setGoalAndPath", goalInterface);
                 setGoalAndPath.invoke(customGoalProcess, goal);
                 activeGoal = destination;
             }
@@ -59,10 +59,11 @@ final class BaritoneFollowController {
         if (!controlling || pathingBehavior == null) return false;
 
         try {
-            if (Boolean.TRUE.equals(pathingBehavior.getClass().getMethod("hasPath").invoke(pathingBehavior))) {
+            Class<?> behaviorInterface = Class.forName("baritone.api.behavior.IPathingBehavior");
+            if (Boolean.TRUE.equals(behaviorInterface.getMethod("hasPath").invoke(pathingBehavior))) {
                 return true;
             }
-            Object inProgress = pathingBehavior.getClass().getMethod("getInProgress").invoke(pathingBehavior);
+            Object inProgress = behaviorInterface.getMethod("getInProgress").invoke(pathingBehavior);
             return inProgress instanceof Optional<?> optional && optional.isPresent();
         } catch (ReflectiveOperationException | LinkageError exception) {
             return false;
@@ -72,7 +73,8 @@ final class BaritoneFollowController {
     static void cancel() {
         try {
             if (controlling && pathingBehavior != null) {
-                pathingBehavior.getClass().getMethod("cancelEverything").invoke(pathingBehavior);
+                Class<?> behaviorInterface = Class.forName("baritone.api.behavior.IPathingBehavior");
+                behaviorInterface.getMethod("cancelEverything").invoke(pathingBehavior);
             }
         } catch (ReflectiveOperationException | LinkageError ignored) {
             // Baritone may be unloading during disconnect.
