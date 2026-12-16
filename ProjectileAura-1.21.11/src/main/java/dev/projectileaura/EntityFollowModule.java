@@ -31,7 +31,7 @@ import java.util.Set;
 
 /**
  * Autonomous flight that follows a selected entity from above.
- * Uses local collision-aware flight steering; it does not require Baritone.
+ * Uses optional Baritone route planning and a collision-aware flight controller.
  */
 public final class EntityFollowModule extends Module {
     private final SettingGroup targeting = settings.createGroup("Targeting");
@@ -76,7 +76,7 @@ public final class EntityFollowModule extends Module {
         .defaultValue(true).build());
 
     private final Setting<Boolean> useBaritone = movement.add(new BoolSetting.Builder()
-        .name("use-baritone").description("Use the installed Baritone pathfinder to walk around blocked routes, then resume flight near the target.")
+        .name("use-baritone").description("Use Baritone to calculate obstacle-aware waypoints; follow them using the configured flight speed.")
         .defaultValue(true).build());
 
     private final Setting<Double> obstacleOffset = movement.add(new DoubleSetting.Builder()
