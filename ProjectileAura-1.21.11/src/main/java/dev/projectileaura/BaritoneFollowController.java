@@ -100,9 +100,16 @@ final class BaritoneFollowController {
         customGoalProcess = baritoneInterface.getMethod("getCustomGoalProcess").invoke(baritone);
         pathingBehavior = baritoneInterface.getMethod("getPathingBehavior").invoke(baritone);
 
-        Object settings = apiClass.getMethod("getSettings").invoke(null);
-        allowSprintSetting = settings.getClass().getField("allowSprint").get(settings);
-        allowSprintValueField = allowSprintSetting.getClass().getField("value");
+        // Sprint is an optional Baritone setting: pathing must still work if
+        // another Baritone build exposes a different settings implementation.
+        try {
+            Object settings = apiClass.getMethod("getSettings").invoke(null);
+            allowSprintSetting = settings.getClass().getField("allowSprint").get(settings);
+            allowSprintValueField = allowSprintSetting.getClass().getField("value");
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+            allowSprintSetting = null;
+            allowSprintValueField = null;
+        }
     }
 
     private static void setSprint(boolean enabled) {
