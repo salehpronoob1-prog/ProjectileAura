@@ -88,7 +88,8 @@ public final class EntityFollowModule extends Module {
     private boolean allowed(LivingEntity entity) {
         if (entity == null || entity == mc.player || !entity.isAlive() || entity.isRemoved()) return false;
         if (entity instanceof Player player) {
-            if (!players.get() || player.isSpectator() || player.isCreative()) return false;
+            if (!allLiving.get() && !players.get()) return false;
+            if (player.isSpectator() || player.isCreative()) return false;
         } else if (allLiving.get()) {
             return true;
         } else {
