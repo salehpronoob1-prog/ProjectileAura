@@ -26,7 +26,7 @@ import java.util.Set;
  * actual collision.
  */
 final class FlightPathfinder {
-    private static final int MAX_EXPANSIONS = 12_000;
+    private static final int MAX_EXPANSIONS = 10_000;
     private static final int HORIZONTAL_MARGIN = 12;
     private static final int VERTICAL_MARGIN = 8;
     private static final int[][] DIRECTIONS = {
@@ -97,7 +97,8 @@ final class FlightPathfinder {
                 }
 
                 Vec3 nextWorld = toWorldPosition(next);
-                if (!positionClear(level, player, nextWorld)) continue;
+                if (!positionClear(level, player, nextWorld)
+                    || !segmentClear(level, player, currentWorld, nextWorld)) continue;
 
                 double stepCost = direction[1] == 0 ? 1.0 : 1.25;
                 double candidateCost = current.cost() + stepCost;
@@ -164,7 +165,7 @@ final class FlightPathfinder {
         double distance = delta.length();
         if (!Double.isFinite(distance)) return false;
 
-        int samples = Math.max(1, (int) Math.ceil(distance / 0.25));
+        int samples = Math.max(1, (int) Math.ceil(distance / 0.5));
         AABB startBox = player.getBoundingBox().move(from.subtract(player.position()));
 
         for (int i = 1; i <= samples; i++) {
