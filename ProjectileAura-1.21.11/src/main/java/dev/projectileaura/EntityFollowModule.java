@@ -14,13 +14,10 @@ import meteordevelopment.meteorclient.utils.Utils;
 import meteordevelopment.meteorclient.utils.player.PlayerUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Abilities;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
@@ -31,7 +28,7 @@ import java.util.Set;
 
 /**
  * Autonomous flight that follows a selected entity from above.
- * Uses optional Baritone route planning and a collision-aware flight controller.
+ * Uses virtual-ground A* route planning and a collision-aware flight controller.
  */
 public final class EntityFollowModule extends Module {
     private final SettingGroup targeting = settings.createGroup("Targeting");
@@ -75,13 +72,9 @@ public final class EntityFollowModule extends Module {
         .name("lock-yaw").description("Keep your horizontal facing direction fixed while following.")
         .defaultValue(true).build());
 
-    private final Setting<Boolean> useBaritone = movement.add(new BoolSetting.Builder()
-        .name("use-baritone").description("Use Baritone to calculate obstacle-aware waypoints; follow them using the configured flight speed.")
+    private final Setting<Boolean> usePathfinding = movement.add(new BoolSetting.Builder()
+        .name("use-pathfinding").description("Search a virtual-ground 3D route around obstacles and follow it while flying.")
         .defaultValue(true).build());
-
-    private final Setting<Double> obstacleOffset = movement.add(new DoubleSetting.Builder()
-        .name("obstacle-offset").description("How far to steer around detected blocks.")
-        .defaultValue(3).min(1).sliderRange(1, 10).decimalPlaces(1).build());
 
     private final Setting<Boolean> autoClick = automation.add(new BoolSetting.Builder()
         .name("auto-click").description("Automatically left-click while a valid follow target exists.")
@@ -103,14 +96,10 @@ public final class EntityFollowModule extends Module {
     private LivingEntity target;
     private int clickTimer;
     private int stuckTicks;
-    private int detourSide = 1;
     private Vec3 lastPosition;
-    private Vec3 activeWaypoint;
-    private boolean baritonePlanning;
-    private int baritoneTicks;
-    private int baritoneRetryTicks;
-    private final List<Vec3> baritoneWaypoints = new ArrayList<>();
-    private int baritoneWaypointIndex;
+    private int pathRetryTicks;
+    private final List<Vec3> flightWaypoints = new ArrayList<>();
+    private int waypointIndex;
     private Vec3 routeTarget;
 
     public EntityFollowModule() {
@@ -124,23 +113,17 @@ public final class EntityFollowModule extends Module {
         clickTimer = 0;
         stuckTicks = 0;
         lastPosition = null;
-        activeWaypoint = null;
-        baritonePlanning = false;
-        baritoneTicks = 0;
-        baritoneRetryTicks = 0;
-        baritoneWaypoints.clear();
-        baritoneWaypointIndex = 0;
-        routeTarget = null;
+        pathRetryTicks = 0;
+        clearRoute();
         forgetOwner();
         if (mc.player != null) lockedYaw = mc.player.getYRot();
     }
 
     @Override
     public void onDeactivate() {
-        stopBaritone();
+        clearRoute();
         restoreFlight();
         target = null;
-        activeWaypoint = null;
         clickTimer = 0;
     }
 
@@ -193,61 +176,86 @@ public final class EntityFollowModule extends Module {
         return best;
     }
 
-    private boolean clearPath(Vec3 from, Vec3 to) {
-        BlockHitResult hit = mc.level.clip(new ClipContext(from, to,
-            ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.of(mc.player)));
-        return hit.getType() == HitResult.Type.MISS;
+    private boolean isFlightSegmentClear(LocalPlayer player, Vec3 from, Vec3 to) {
+        Vec3 delta = to.subtract(from);
+        double distance = delta.length();
+        if (!Double.isFinite(distance)) return false;
+
+        int samples = Math.max(1, (int) Math.ceil(distance / 0.25));
+        AABB startBox = player.getBoundingBox().move(from.subtract(player.position()));
+        for (int i = 1; i <= samples; i++) {
+            double fraction = (double) i / samples;
+            if (!mc.level.noCollision(player, startBox.move(delta.scale(fraction)))) return false;
+        }
+        return true;
+    }
+
+    private void clearRoute() {
+        flightWaypoints.clear();
+        waypointIndex = 0;
+        routeTarget = null;
     }
 
     /**
-     * If the direct route is blocked, test side and vertical waypoints.
-     * The waypoint is recalculated frequently so the player can pass around
-     * corners instead of continuously pushing into the first obstructing block.
+     * Uses a persistent A* route only while direct flight is obstructed.
+     * The pathfinder's virtual navigation grid is offset one block upward;
+     * collision checks always use the actual player hitbox.
      */
-    private Vec3 getSteeringPoint(Vec3 destination) {
-        Vec3 start = mc.player.getEyePosition();
-        if (clearPath(start, destination)) {
-            activeWaypoint = null;
+    private Vec3 getSteeringPoint(LocalPlayer player, Vec3 destination) {
+        Vec3 current = player.position();
+
+        if (isFlightSegmentClear(player, current, destination)) {
+            clearRoute();
+            pathRetryTicks = 0;
             return destination;
         }
 
-        Vec3 horizontal = new Vec3(destination.x - start.x, 0, destination.z - start.z);
-        if (horizontal.lengthSqr() < 1.0e-5) horizontal = new Vec3(1, 0, 0);
-        horizontal = horizontal.normalize();
-        Vec3 side = new Vec3(-horizontal.z, 0, horizontal.x);
-        double offset = obstacleOffset.get();
+        if (!usePathfinding.get()) return current;
 
-        Vec3[] candidates = new Vec3[] {
-            destination.add(side.scale(offset * detourSide)).add(0, offset, 0),
-            destination.add(side.scale(-offset * detourSide)).add(0, offset, 0),
-            destination.add(0, offset * 1.8, 0),
-            destination.add(side.scale(offset * detourSide)).add(0, -offset, 0),
-            destination.add(side.scale(-offset * detourSide)).add(0, -offset, 0)
-        };
+        if (!flightWaypoints.isEmpty()
+            && (routeTarget == null || routeTarget.distanceToSqr(target.position()) > 9.0)) {
+            clearRoute();
+        }
 
-        Vec3 best = null;
-        double bestCost = Double.POSITIVE_INFINITY;
-        for (Vec3 candidate : candidates) {
-            if (!clearPath(start, candidate)) continue;
-            double cost = start.distanceTo(candidate) + candidate.distanceTo(destination) * 0.35;
-            if (cost < bestCost) {
-                best = candidate;
-                bestCost = cost;
+        while (waypointIndex < flightWaypoints.size()
+            && current.distanceTo(flightWaypoints.get(waypointIndex)) <= 0.8) {
+            waypointIndex++;
+        }
+        if (waypointIndex >= flightWaypoints.size()) clearRoute();
+
+        if (flightWaypoints.isEmpty()) {
+            if (pathRetryTicks > 0) {
+                pathRetryTicks--;
+                return current;
             }
+
+            List<Vec3> route = FlightPathfinder.findPath(mc.level, player, destination);
+            if (route.isEmpty()) {
+                // A failed search is not permission to push into the obstacle.
+                pathRetryTicks = 10;
+                return current;
+            }
+
+            flightWaypoints.addAll(route);
+            waypointIndex = 0;
+            routeTarget = target.position();
         }
 
-        if (best == null) {
-            // No verified detour exists; stop instead of steering into a wall.
-            detourSide = -detourSide;
-            return mc.player.position();
+        Vec3 waypoint = flightWaypoints.get(waypointIndex);
+        if (!isFlightSegmentClear(player, current, waypoint)) {
+            // The world or player position changed since planning. Replan
+            // rather than repeatedly applying velocity into a blocked segment.
+            clearRoute();
+            pathRetryTicks = 0;
+            return current;
         }
-        activeWaypoint = best;
-        return best;
+
+        return waypoint;
     }
 
-    private void detectStuck(LocalPlayer player, Vec3 movement) {
+    private void detectStuck(LocalPlayer player, Vec3 requestedMovement) {
         Vec3 position = player.position();
-        if (lastPosition != null && movement.lengthSqr() > 0.04
+        if (lastPosition != null && requestedMovement.lengthSqr() > 0.04
             && position.distanceToSqr(lastPosition) < 0.0064) {
             stuckTicks++;
         } else {
@@ -255,10 +263,10 @@ public final class EntityFollowModule extends Module {
         }
         lastPosition = position;
 
-        if (stuckTicks >= 8) {
+        if (stuckTicks >= 12) {
             stuckTicks = 0;
-            detourSide = -detourSide;
-            activeWaypoint = null;
+            clearRoute();
+            pathRetryTicks = 0;
         }
     }
 
@@ -284,14 +292,14 @@ public final class EntityFollowModule extends Module {
     private void onTick(TickEvent.Pre event) {
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null) {
-            stopBaritone();
+            clearRoute();
             restoreFlight();
             target = null;
             return;
         }
 
         if (owner != player) {
-            stopBaritone();
+            clearRoute();
             restoreFlight();
             owner = player;
             Abilities abilities = player.getAbilities();
@@ -302,13 +310,13 @@ public final class EntityFollowModule extends Module {
         }
 
         if (player.isSpectator() || player.isDeadOrDying() || player.isPassenger()) {
-            stopBaritone();
+            clearRoute();
             restoreFlight();
             target = null;
             return;
         }
 
-        if (lockYaw.get() && !baritonePlanning) {
+        if (lockYaw.get()) {
             player.setYRot(lockedYaw);
             player.setYHeadRot(lockedYaw);
             player.setYBodyRot(lockedYaw);
@@ -316,7 +324,7 @@ public final class EntityFollowModule extends Module {
 
         target = findTarget();
         if (target == null) {
-            stopBaritone();
+            clearRoute();
             player.setDeltaMovement(Vec3.ZERO);
             clickTimer = 0;
             return;
@@ -329,89 +337,7 @@ public final class EntityFollowModule extends Module {
 
         Vec3 destination = new Vec3(target.getX(),
             target.getY() + heightOffset.get(), target.getZ());
-
-        double targetDistance = player.position().distanceTo(target.position());
-        if (baritoneRetryTicks > 0) baritoneRetryTicks--;
-
-        // Discard stale routes when the target has moved or the current route
-        // has been consumed. Keep each waypoint until the player reaches it.
-        if (!baritoneWaypoints.isEmpty()) {
-            if (routeTarget == null || routeTarget.distanceToSqr(target.position()) > 16.0) {
-                baritoneWaypoints.clear();
-                baritoneWaypointIndex = 0;
-                routeTarget = null;
-            } else {
-                while (baritoneWaypointIndex < baritoneWaypoints.size()
-                    && player.position().distanceTo(baritoneWaypoints.get(baritoneWaypointIndex)) <= 1.0) {
-                    baritoneWaypointIndex++;
-                }
-                if (baritoneWaypointIndex >= baritoneWaypoints.size()) {
-                    baritoneWaypoints.clear();
-                    baritoneWaypointIndex = 0;
-                    routeTarget = null;
-                }
-            }
-        }
-
-        // Baritone is only the route planner. As soon as its path is available,
-        // copy the remaining nodes, cancel its walking controller, and let our
-        // flight controller traverse the route at the configured speed.
-        if (baritonePlanning) {
-            baritoneTicks++;
-            List<BlockPos> positions = BaritonePathfinder.getPathPositions();
-            if (!positions.isEmpty()) {
-                int originY = player.blockPosition().getY();
-                double originPlayerY = player.getY();
-                for (BlockPos position : positions) {
-                    baritoneWaypoints.add(new Vec3(position.getX() + 0.5,
-                        originPlayerY + (position.getY() - originY),
-                        position.getZ() + 0.5));
-                }
-                baritoneWaypoints.add(destination);
-                baritoneWaypointIndex = 0;
-                routeTarget = target.position();
-                BaritonePathfinder.cancel();
-                baritonePlanning = false;
-                abilities.flying = true;
-                abilities.setFlyingSpeed(0.05f);
-            } else if (baritoneTicks > 80 || (baritoneTicks > 12 && !BaritonePathfinder.isActive())) {
-                stopBaritone();
-                baritoneRetryTicks = 40;
-                abilities.flying = true;
-                abilities.setFlyingSpeed(0.05f);
-            } else {
-                abilities.flying = false;
-                player.setDeltaMovement(Vec3.ZERO);
-                return;
-            }
-        }
-
-        if (useBaritone.get() && !baritonePlanning && baritoneWaypoints.isEmpty()
-            && baritoneRetryTicks == 0 && targetDistance > 4.0
-            && !clearPath(player.getEyePosition(), destination)) {
-            if (BaritonePathfinder.start(target.blockPosition())) {
-                baritonePlanning = true;
-                baritoneTicks = 0;
-                abilities.flying = false;
-                player.setDeltaMovement(Vec3.ZERO);
-                return;
-            }
-            baritoneRetryTicks = 40;
-        }
-
-        Vec3 steeringPoint = !baritoneWaypoints.isEmpty()
-            ? baritoneWaypoints.get(baritoneWaypointIndex)
-            : getSteeringPoint(destination);
-        if (!isFlightSegmentClear(player, steeringPoint)) {
-            // Never keep pushing into a collision. Drop the stale route and
-            // request a fresh Baritone path on the next tick.
-            baritoneWaypoints.clear();
-            baritoneWaypointIndex = 0;
-            routeTarget = null;
-            baritoneRetryTicks = 0;
-            player.setDeltaMovement(Vec3.ZERO);
-            return;
-        }
+        Vec3 steeringPoint = getSteeringPoint(player, destination);
         Vec3 difference = steeringPoint.subtract(player.position());
         double distance = difference.length();
 
@@ -433,28 +359,6 @@ public final class EntityFollowModule extends Module {
         } else {
             clickTimer = 0;
         }
-    }
-
-    private boolean isFlightSegmentClear(LocalPlayer player, Vec3 destination) {
-        Vec3 delta = destination.subtract(player.position());
-        double distance = delta.length();
-        if (!Double.isFinite(distance)) return false;
-        int samples = Math.max(1, (int) Math.ceil(distance / 0.5));
-        var box = player.getBoundingBox();
-        for (int i = 1; i <= samples; i++) {
-            double fraction = (double) i / samples;
-            if (!mc.level.noCollision(player, box.move(delta.scale(fraction)))) return false;
-        }
-        return true;
-    }
-
-    private void stopBaritone() {
-        if (baritonePlanning) BaritonePathfinder.cancel();
-        baritonePlanning = false;
-        baritoneTicks = 0;
-        baritoneWaypoints.clear();
-        baritoneWaypointIndex = 0;
-        routeTarget = null;
     }
 
     private void restoreFlight() {
