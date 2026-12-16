@@ -4,8 +4,14 @@ import net.minecraft.core.BlockPos;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 
-/** Optional reflective bridge; the addon remains usable without Baritone installed. */
+/**
+ * Optional reflective Baritone bridge. Baritone is used only to calculate a
+ * route; Entity Follow's flight controller follows the returned waypoints.
+ */
 final class BaritonePathfinder {
     private static Object pathingBehavior;
 
@@ -34,13 +40,49 @@ final class BaritonePathfinder {
         }
     }
 
+    /**
+     * Returns the remaining calculated Baritone path, or an empty list while
+     * Baritone is still calculating / has no usable path.
+     */
+    static List<BlockPos> getPathPositions() {
+        if (pathingBehavior == null) return List.of();
+
+        try {
+            Object optionalObject = pathingBehavior.getClass().getMethod("getPath").invoke(pathingBehavior);
+            if (!(optionalObject instanceof Optional<?> optional) || optional.isEmpty()) return List.of();
+
+            Object path = optional.get();
+            Object positionsObject = path.getClass().getMethod("positions").invoke(path);
+            if (!(positionsObject instanceof List<?> positions) || positions.size() < 2) return List.of();
+
+            int currentIndex = 0;
+            Object executor = pathingBehavior.getClass().getMethod("getCurrent").invoke(pathingBehavior);
+            if (executor != null) {
+                Object index = executor.getClass().getMethod("getPosition").invoke(executor);
+                if (index instanceof Number number) currentIndex = Math.max(0, number.intValue());
+            }
+
+            List<BlockPos> result = new ArrayList<>();
+            for (int i = Math.min(currentIndex + 1, positions.size() - 1); i < positions.size(); i++) {
+                Object position = positions.get(i);
+                int x = ((Number) position.getClass().getMethod("getX").invoke(position)).intValue();
+                int y = ((Number) position.getClass().getMethod("getY").invoke(position)).intValue();
+                int z = ((Number) position.getClass().getMethod("getZ").invoke(position)).intValue();
+                result.add(new BlockPos(x, y, z));
+            }
+            return result;
+        } catch (ReflectiveOperationException | LinkageError exception) {
+            return List.of();
+        }
+    }
+
     static boolean isActive() {
         if (pathingBehavior == null) return false;
         try {
             if (Boolean.TRUE.equals(pathingBehavior.getClass().getMethod("isPathing").invoke(pathingBehavior))) return true;
             if (Boolean.TRUE.equals(pathingBehavior.getClass().getMethod("hasPath").invoke(pathingBehavior))) return true;
             Object progress = pathingBehavior.getClass().getMethod("getInProgress").invoke(pathingBehavior);
-            return progress instanceof java.util.Optional<?> optional && optional.isPresent();
+            return progress instanceof Optional<?> optional && optional.isPresent();
         } catch (ReflectiveOperationException | LinkageError exception) {
             return false;
         }
@@ -51,7 +93,7 @@ final class BaritonePathfinder {
         try {
             pathingBehavior.getClass().getMethod("cancelEverything").invoke(pathingBehavior);
         } catch (ReflectiveOperationException | LinkageError ignored) {
-            // Baritone can disappear during a disconnect.
+            // Baritone may disappear during a disconnect.
         } finally {
             pathingBehavior = null;
         }
