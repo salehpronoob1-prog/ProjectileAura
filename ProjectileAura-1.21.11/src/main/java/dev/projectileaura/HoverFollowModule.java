@@ -51,7 +51,7 @@ public final class HoverFollowModule extends Module {
 
     public HoverFollowModule() {
         super(ProjectileAuraAddon.CATEGORY, "hover-follow",
-            "Hovers above selected entities and routes around blocks. Requires server-granted flight.");
+            "Hovers above the closest selected entity and routes around blocks. Requires server-granted flight.");
     }
 
     @Override
@@ -105,13 +105,12 @@ public final class HoverFollowModule extends Module {
         }
         player.getAbilities().flying = true;
 
-        if (target == null || !valid(target)) {
-            Entity previousTarget = target;
-            target = findTarget();
-            if (target != previousTarget) {
-                path.clear();
-                repath = 0;
-            }
+        // Re-evaluate every eligible entity every tick so we always follow the nearest one.
+        Entity closestTarget = findTarget();
+        if (closestTarget != target) {
+            target = closestTarget;
+            path.clear();
+            repath = 0;
         }
 
         if (target == null) {
@@ -166,10 +165,15 @@ public final class HoverFollowModule extends Module {
 
     private Entity findTarget() {
         Entity best = null;
+        double bestDistance = Double.MAX_VALUE;
+
         for (Entity entity : mc.level.entitiesForRendering()) {
-            if (valid(entity) && (best == null
-                || mc.player.distanceTo(entity) < mc.player.distanceTo(best))) {
+            if (!valid(entity)) continue;
+
+            double distance = mc.player.distanceToSqr(entity);
+            if (distance < bestDistance) {
                 best = entity;
+                bestDistance = distance;
             }
         }
         return best;
