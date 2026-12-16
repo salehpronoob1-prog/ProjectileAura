@@ -19,7 +19,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.CollisionContext;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -210,10 +209,13 @@ public final class EntityFollowModule extends Module {
             return destination;
         }
 
-        if (!usePathfinding.get()) return current;
+        if (!usePathfinding.get()) {
+            clearRoute();
+            return current;
+        }
 
         if (!flightWaypoints.isEmpty()
-            && (routeTarget == null || routeTarget.distanceToSqr(target.position()) > 9.0)) {
+            && (routeTarget == null || routeTarget.distanceToSqr(destination) > 9.0)) {
             clearRoute();
         }
 
@@ -238,7 +240,7 @@ public final class EntityFollowModule extends Module {
 
             flightWaypoints.addAll(route);
             waypointIndex = 0;
-            routeTarget = target.position();
+            routeTarget = destination;
         }
 
         Vec3 waypoint = flightWaypoints.get(waypointIndex);
