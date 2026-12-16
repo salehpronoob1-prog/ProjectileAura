@@ -275,12 +275,14 @@ public final class EntityFollowModule extends Module {
     private void onTick(TickEvent.Pre event) {
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null) {
+            stopBaritone();
             restoreFlight();
             target = null;
             return;
         }
 
         if (owner != player) {
+            stopBaritone();
             restoreFlight();
             owner = player;
             Abilities abilities = player.getAbilities();
@@ -291,6 +293,7 @@ public final class EntityFollowModule extends Module {
         }
 
         if (player.isSpectator() || player.isDeadOrDying() || player.isPassenger()) {
+            stopBaritone();
             restoreFlight();
             target = null;
             return;
@@ -304,6 +307,7 @@ public final class EntityFollowModule extends Module {
 
         target = findTarget();
         if (target == null) {
+            stopBaritone();
             player.setDeltaMovement(Vec3.ZERO);
             clickTimer = 0;
             return;
