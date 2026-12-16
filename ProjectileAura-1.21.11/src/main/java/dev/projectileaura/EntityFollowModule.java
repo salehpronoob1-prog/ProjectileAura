@@ -5,23 +5,20 @@ import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.DoubleSetting;
 import meteordevelopment.meteorclient.settings.EntityTypeListSetting;
+import meteordevelopment.meteorclient.settings.EnumSetting;
 import meteordevelopment.meteorclient.settings.IntSetting;
 import meteordevelopment.meteorclient.settings.Setting;
 import meteordevelopment.meteorclient.settings.SettingGroup;
 import meteordevelopment.meteorclient.settings.StringListSetting;
 import meteordevelopment.meteorclient.systems.modules.Module;
-import meteordevelopment.meteorclient.utils.Utils;
 import meteordevelopment.meteorclient.utils.player.PlayerUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Abilities;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.CollisionContext;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -29,16 +26,21 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Autonomous flight that follows a selected entity from above.
- * Uses local collision-aware flight steering; it does not require Baritone.
+ * Ground-based entity follower powered by Baritone's real path executor.
+ * Optional KillAura attacks the selected target once it is within reach.
  */
 public final class EntityFollowModule extends Module {
+    public enum SpeedMode {
+        Walk,
+        Sprint
+    }
+
     private final SettingGroup targeting = settings.createGroup("Targeting");
-    private final SettingGroup movement = settings.createGroup("Flight");
-    private final SettingGroup automation = settings.createGroup("Automation");
+    private final SettingGroup movement = settings.createGroup("Movement");
+    private final SettingGroup combat = settings.createGroup("Kill Aura");
 
     private final Setting<Set<EntityType<?>>> entities = targeting.add(new EntityTypeListSetting.Builder()
-        .name("entities").description("Select exactly which entity types can be followed.")
+        .name("entities").description("Select exactly which entity types can be followed and attacked.")
         .defaultValue(Set.of(EntityType.ZOMBIE, EntityType.SKELETON, EntityType.CREEPER,
             EntityType.SPIDER, EntityType.ENDERMAN, EntityType.WITCH, EntityType.SLIME,
             EntityType.PHANTOM, EntityType.BLAZE, EntityType.DROWNED, EntityType.HUSK,
@@ -47,83 +49,66 @@ public final class EntityFollowModule extends Module {
             EntityType.MAGMA_CUBE)).build());
 
     private final Setting<List<String>> namePriorities = targeting.add(new StringListSetting.Builder()
-        .name("name-priority").description("Ordered name filters. First entry has highest priority; empty means any selected entity.")
+        .name("name-priority").description("Ordered nametag text filters. First entry has highest priority; empty means any selected entity.")
         .defaultValue(new ArrayList<>()).build());
 
     private final Setting<Boolean> requireSight = targeting.add(new BoolSetting.Builder()
-        .name("require-line-of-sight").description("Only select entities that are currently visible without blocks obstructing the view.")
-        .defaultValue(true).build());
+        .name("require-line-of-sight").description("Only select targets currently visible without blocks obstructing the view. Disable to path around walls.")
+        .defaultValue(false).build());
 
     private final Setting<Double> range = targeting.add(new DoubleSetting.Builder()
-        .name("range").description("Maximum target detection distance in blocks.")
+        .name("range").description("Maximum distance to acquire a target.")
         .defaultValue(30).min(1).sliderRange(1, 128).decimalPlaces(1).build());
 
-    private final Setting<Double> heightOffset = movement.add(new DoubleSetting.Builder()
-        .name("height-offset").description("Desired height above the target's feet.")
-        .defaultValue(30).min(0).sliderRange(0, 100).decimalPlaces(1).build());
+    private final Setting<SpeedMode> speedMode = movement.add(new EnumSetting.Builder<SpeedMode>()
+        .name("speed").description("Baritone walking pace: normal walking or sprinting.")
+        .defaultValue(SpeedMode.Sprint).build());
 
-    private final Setting<Double> speed = movement.add(new DoubleSetting.Builder()
-        .name("speed").description("Maximum follow movement in blocks per tick.")
-        .defaultValue(0.5).min(0.05).sliderRange(0.05, 3).decimalPlaces(2).build());
-
-    private final Setting<Double> arrivalDistance = movement.add(new DoubleSetting.Builder()
-        .name("arrival-distance").description("Stop moving when this close to the desired position.")
-        .defaultValue(0.5).min(0.05).sliderRange(0.05, 3).decimalPlaces(2).build());
-
-    private final Setting<Boolean> lockYaw = movement.add(new BoolSetting.Builder()
-        .name("lock-yaw").description("Keep your horizontal facing direction fixed while following.")
+    private final Setting<Boolean> killAura = combat.add(new BoolSetting.Builder()
+        .name("kill-aura").description("Automatically attack the selected target when it is within reach and visible.")
         .defaultValue(true).build());
 
-    private final Setting<Double> obstacleOffset = movement.add(new DoubleSetting.Builder()
-        .name("obstacle-offset").description("How far to steer around detected blocks.")
-        .defaultValue(3).min(1).sliderRange(1, 10).decimalPlaces(1).build());
+    private final Setting<Double> attackRange = combat.add(new DoubleSetting.Builder()
+        .name("attack-range").description("Maximum distance for KillAura attacks.")
+        .defaultValue(3.2).min(1).sliderRange(1, 6).decimalPlaces(1).visible(killAura::get).build());
 
-    private final Setting<Boolean> autoClick = automation.add(new BoolSetting.Builder()
-        .name("auto-click").description("Automatically left-click while a valid follow target exists.")
+    private final Setting<Integer> attackDelay = combat.add(new IntSetting.Builder()
+        .name("attack-delay-ticks").description("Minimum client ticks between attack attempts.")
+        .defaultValue(2).min(1).sliderRange(1, 20).visible(killAura::get).build());
+
+    private final Setting<Boolean> rotateToTarget = combat.add(new BoolSetting.Builder()
+        .name("rotate-to-target").description("Turn toward the target before attacking.")
+        .defaultValue(true).visible(killAura::get).build());
+
+    private final Setting<Boolean> addKilledName = targeting.add(new BoolSetting.Builder()
+        .name("add-killed-name").description("Append a killed entity's displayed nametag text to Name Priority.")
         .defaultValue(false).build());
 
-    private final Setting<Integer> clickInterval = automation.add(new IntSetting.Builder()
-        .name("click-interval-ticks").description("Ticks between clicks (1 tick is about 50 ms).")
-        .defaultValue(4).min(1).sliderRange(1, 40).visible(autoClick::get).build());
-
-    private final Setting<Boolean> addKilledName = automation.add(new BoolSetting.Builder()
-        .name("add-killed-name").description("Add the display name of a killed entity to Name Priority when it is removed.")
-        .defaultValue(false).build());
-
-    private LocalPlayer owner;
-    private boolean oldMayFly;
-    private boolean oldFlying;
-    private float oldFlyingSpeed;
-    private float lockedYaw;
     private LivingEntity target;
-    private int clickTimer;
-    private int stuckTicks;
-    private int detourSide = 1;
-    private Vec3 lastPosition;
-    private Vec3 activeWaypoint;
+    private int attackTimer;
+    private int pathRetryTimer;
+    private boolean baritoneUnavailableWarned;
+    private BlockPos lastGoal;
 
     public EntityFollowModule() {
         super(ProjectileAuraAddon.CATEGORY, "entity-follow",
-            "Automatically flies above and follows selected entities, avoiding blocks.");
+            "Follows selected entities on foot using Baritone pathfinding, with optional KillAura.");
     }
 
     @Override
     public void onActivate() {
         target = null;
-        clickTimer = 0;
-        stuckTicks = 0;
-        lastPosition = null;
-        activeWaypoint = null;
-        forgetOwner();
-        if (mc.player != null) lockedYaw = mc.player.getYRot();
+        attackTimer = 0;
+        pathRetryTimer = 0;
+        baritoneUnavailableWarned = false;
+        lastGoal = null;
     }
 
     @Override
     public void onDeactivate() {
-        restoreFlight();
+        stopFollowing();
         target = null;
-        activeWaypoint = null;
-        clickTimer = 0;
+        attackTimer = 0;
     }
 
     private List<String> normalizedNamePriorities() {
@@ -138,9 +123,9 @@ public final class EntityFollowModule extends Module {
 
     private int namePriority(LivingEntity entity, List<String> filters) {
         if (filters.isEmpty()) return 0;
-        String name = entity.getDisplayName().getString().toLowerCase(Locale.ROOT);
+        String displayName = entity.getDisplayName().getString().toLowerCase(Locale.ROOT);
         for (int i = 0; i < filters.size(); i++) {
-            if (name.contains(filters.get(i))) return i;
+            if (displayName.contains(filters.get(i))) return i;
         }
         return Integer.MAX_VALUE;
     }
@@ -154,6 +139,7 @@ public final class EntityFollowModule extends Module {
 
     private LivingEntity findTarget() {
         if (mc.level == null || mc.player == null) return null;
+
         List<String> filters = normalizedNamePriorities();
         LivingEntity best = null;
         int bestPriority = Integer.MAX_VALUE;
@@ -162,6 +148,7 @@ public final class EntityFollowModule extends Module {
 
         for (var entity : mc.level.entitiesForRendering()) {
             if (!(entity instanceof LivingEntity living) || !allowed(living, filters)) continue;
+
             double distance = mc.player.distanceToSqr(living);
             if (!Double.isFinite(distance) || distance > maxDistanceSquared) continue;
 
@@ -175,73 +162,71 @@ public final class EntityFollowModule extends Module {
         return best;
     }
 
-    private boolean clearPath(Vec3 from, Vec3 to) {
-        BlockHitResult hit = mc.level.clip(new ClipContext(from, to,
-            ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.of(mc.player)));
-        return hit.getType() == HitResult.Type.MISS;
+    private void stopFollowing() {
+        if (BaritoneFollowController.isControlling()) {
+            BaritoneFollowController.cancel();
+        }
+        lastGoal = null;
+        pathRetryTimer = 0;
     }
 
-    /**
-     * If the direct route is blocked, test side and vertical waypoints.
-     * The waypoint is recalculated frequently so the player can pass around
-     * corners instead of continuously pushing into the first obstructing block.
-     */
-    private Vec3 getSteeringPoint(Vec3 destination) {
-        Vec3 start = mc.player.getEyePosition();
-        if (clearPath(start, destination)) {
-            activeWaypoint = null;
-            return destination;
+    private void updateBaritoneTarget(LivingEntity living) {
+        BlockPos destination = living.blockPosition();
+        boolean goalMoved = lastGoal == null || lastGoal.distSqr(destination) > 4.0;
+
+        if (pathRetryTimer > 0) {
+            pathRetryTimer--;
+            return;
         }
 
-        Vec3 horizontal = new Vec3(destination.x - start.x, 0, destination.z - start.z);
-        if (horizontal.lengthSqr() < 1.0e-5) horizontal = new Vec3(1, 0, 0);
-        horizontal = horizontal.normalize();
-        Vec3 side = new Vec3(-horizontal.z, 0, horizontal.x);
-        double offset = obstacleOffset.get();
+        if (!goalMoved && BaritoneFollowController.isControlling()) {
+            if (BaritoneFollowController.isPathActive()) return;
 
-        Vec3[] candidates = new Vec3[] {
-            destination.add(side.scale(offset * detourSide)).add(0, offset, 0),
-            destination.add(side.scale(-offset * detourSide)).add(0, offset, 0),
-            destination.add(0, offset * 1.8, 0),
-            destination.add(side.scale(offset * detourSide)).add(0, -offset, 0),
-            destination.add(side.scale(-offset * detourSide)).add(0, -offset, 0)
-        };
+            // A completed GoalNear should already leave us close to the entity.
+            // If still far away, cancel the stale process and request a new goal.
+            if (mc.player.distanceTo(living) <= 3.0) {
+                pathRetryTimer = 20;
+                return;
+            }
+            BaritoneFollowController.cancel();
+            lastGoal = null;
+        }
 
-        Vec3 best = null;
-        double bestCost = Double.POSITIVE_INFINITY;
-        for (Vec3 candidate : candidates) {
-            if (!clearPath(start, candidate)) continue;
-            double cost = start.distanceTo(candidate) + candidate.distanceTo(destination) * 0.35;
-            if (cost < bestCost) {
-                best = candidate;
-                bestCost = cost;
+        if (BaritoneFollowController.follow(destination, speedMode.get() == SpeedMode.Sprint)) {
+            lastGoal = destination;
+            pathRetryTimer = 5;
+            baritoneUnavailableWarned = false;
+        } else {
+            pathRetryTimer = 40;
+            if (!baritoneUnavailableWarned) {
+                error("Baritone was not found or its API could not be loaded. Install the Fabric Baritone 1.21.11 build.");
+                baritoneUnavailableWarned = true;
             }
         }
-
-        if (best == null) {
-            // Alternate the preferred side after a failed route check.
-            detourSide = -detourSide;
-            return destination.add(side.scale(offset * detourSide)).add(0, offset, 0);
-        }
-        activeWaypoint = best;
-        return best;
     }
 
-    private void detectStuck(LocalPlayer player, Vec3 movement) {
-        Vec3 position = player.position();
-        if (lastPosition != null && movement.lengthSqr() > 0.04
-            && position.distanceToSqr(lastPosition) < 0.0064) {
-            stuckTicks++;
-        } else {
-            stuckTicks = 0;
-        }
-        lastPosition = position;
+    private void attackTarget(LocalPlayer player, LivingEntity living) {
+        if (!killAura.get() || player.distanceTo(living) > attackRange.get()) return;
+        if (!PlayerUtils.canSeeEntity(living)) return;
 
-        if (stuckTicks >= 8) {
-            stuckTicks = 0;
-            detourSide = -detourSide;
-            activeWaypoint = null;
+        attackTimer++;
+        if (attackTimer < attackDelay.get()) return;
+
+        if (rotateToTarget.get()) {
+            Vec3 direction = living.getBoundingBox().getCenter().subtract(player.getEyePosition());
+            double horizontal = Math.sqrt(direction.x * direction.x + direction.z * direction.z);
+            float yaw = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
+            float pitch = (float) -Math.toDegrees(Math.atan2(direction.y, horizontal));
+            player.setYRot(yaw);
+            player.setYHeadRot(yaw);
+            player.setXRot(pitch);
         }
+
+        if (mc.gameMode != null) {
+            mc.gameMode.attack(player, living);
+            player.swing(InteractionHand.MAIN_HAND);
+        }
+        attackTimer = 0;
     }
 
     @EventHandler
@@ -258,91 +243,44 @@ public final class EntityFollowModule extends Module {
         if (!exists) {
             updated.add(killedName);
             namePriorities.set(updated);
-            info("Added killed entity name to Name Priority: %s", killedName);
+            info("Added killed entity nametag to Name Priority: %s", killedName);
         }
     }
 
     @EventHandler
     private void onTick(TickEvent.Pre event) {
         LocalPlayer player = mc.player;
-        if (player == null || mc.level == null) {
-            restoreFlight();
+        if (player == null || mc.level == null || mc.gameMode == null) {
+            stopFollowing();
             target = null;
+            attackTimer = 0;
             return;
         }
 
-        if (owner != player) {
-            restoreFlight();
-            owner = player;
-            Abilities abilities = player.getAbilities();
-            oldMayFly = abilities.mayfly;
-            oldFlying = abilities.flying;
-            oldFlyingSpeed = abilities.getFlyingSpeed();
-            lockedYaw = player.getYRot();
-        }
-
-        if (player.isSpectator() || player.isDeadOrDying() || player.isPassenger()) {
-            restoreFlight();
-            target = null;
-            return;
-        }
-
-        if (lockYaw.get()) {
-            player.setYRot(lockedYaw);
-            player.setYHeadRot(lockedYaw);
-            player.setYBodyRot(lockedYaw);
-        }
-
+        LivingEntity previousTarget = target;
         target = findTarget();
+        if (target != previousTarget) stopFollowing();
+
         if (target == null) {
-            player.setDeltaMovement(Vec3.ZERO);
-            clickTimer = 0;
+            stopFollowing();
+            attackTimer = 0;
             return;
         }
 
-        Abilities abilities = player.getAbilities();
-        abilities.mayfly = true;
-        abilities.flying = true;
-        abilities.setFlyingSpeed(0.05f);
-
-        Vec3 destination = new Vec3(target.getX(),
-            target.getY() + heightOffset.get(), target.getZ());
-        Vec3 steeringPoint = getSteeringPoint(destination);
-        Vec3 difference = steeringPoint.subtract(player.position());
-        double distance = difference.length();
-
-        if (!Double.isFinite(distance) || distance <= arrivalDistance.get()) {
-            player.setDeltaMovement(Vec3.ZERO);
-        } else {
-            double step = Math.min(speed.get(), distance);
-            Vec3 movement = difference.scale(step / distance);
-            detectStuck(player, movement);
-            player.setDeltaMovement(movement);
+        double distance = player.distanceTo(target);
+        if (killAura.get() && distance <= attackRange.get() && PlayerUtils.canSeeEntity(target)) {
+            stopFollowing();
+            attackTarget(player, target);
+            return;
         }
 
-        if (autoClick.get()) {
-            clickTimer++;
-            if (clickTimer >= clickInterval.get()) {
-                Utils.leftClick();
-                clickTimer = 0;
-            }
-        } else {
-            clickTimer = 0;
+        if (!killAura.get() && distance <= 2.5) {
+            stopFollowing();
+            return;
         }
-    }
 
-    private void restoreFlight() {
-        if (owner != null && owner == mc.player && mc.level != null && !owner.isSpectator()) {
-            Abilities abilities = owner.getAbilities();
-            abilities.mayfly = oldMayFly;
-            abilities.flying = oldFlying && oldMayFly;
-            abilities.setFlyingSpeed(oldFlyingSpeed);
-        }
-        forgetOwner();
-    }
-
-    private void forgetOwner() {
-        owner = null;
+        attackTimer = 0;
+        updateBaritoneTarget(target);
     }
 
     @Override
