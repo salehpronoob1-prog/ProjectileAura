@@ -171,19 +171,25 @@ public final class EntityFollowModule extends Module {
     }
 
     private void updateBaritoneTarget(LivingEntity living) {
+        BlockPos destination = living.blockPosition();
+        boolean goalMoved = lastGoal == null || lastGoal.distSqr(destination) > 4.0;
+
         if (pathRetryTimer > 0) {
             pathRetryTimer--;
             return;
         }
 
-        BlockPos destination = living.blockPosition();
-        boolean goalMoved = lastGoal == null || lastGoal.distSqr(destination) > 4.0;
-        boolean needsPath = !BaritoneFollowController.isPathActive();
-
-        if (!goalMoved && !needsPath) return;
+        if (!goalMoved && BaritoneFollowController.isControlling()) {
+            if (BaritoneFollowController.isPathActive()) return;
+            // Baritone may have reached its GoalNear radius, or a server may
+            // have interrupted pathing. Avoid spamming path recalculation.
+            pathRetryTimer = 20;
+            return;
+        }
 
         if (BaritoneFollowController.follow(destination, speedMode.get() == SpeedMode.Sprint)) {
             lastGoal = destination;
+            pathRetryTimer = 5;
             baritoneUnavailableWarned = false;
         } else {
             pathRetryTimer = 40;
