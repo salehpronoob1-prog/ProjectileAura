@@ -138,7 +138,7 @@ public final class EntityFollowModule extends Module {
 
     private int namePriority(LivingEntity entity, List<String> filters) {
         if (filters.isEmpty()) return 0;
-        String name = entity.getName().getString().toLowerCase(Locale.ROOT);
+        String name = entity.getDisplayName().getString().toLowerCase(Locale.ROOT);
         for (int i = 0; i < filters.size(); i++) {
             if (name.contains(filters.get(i))) return i;
         }
@@ -249,7 +249,7 @@ public final class EntityFollowModule extends Module {
         if (!isActive() || !addKilledName.get() || !(event.entity instanceof LivingEntity living)) return;
         if (living == mc.player || !living.isDeadOrDying()) return;
 
-        String killedName = living.getName().getString().trim();
+        String killedName = living.getDisplayName().getString().trim();
         if (killedName.isEmpty()) return;
 
         List<String> updated = new ArrayList<>(namePriorities.get());
@@ -347,6 +347,6 @@ public final class EntityFollowModule extends Module {
 
     @Override
     public String getInfoString() {
-        return target == null ? null : target.getName().getString();
+        return target == null ? null : target.getDisplayName().getString();
     }
 }
