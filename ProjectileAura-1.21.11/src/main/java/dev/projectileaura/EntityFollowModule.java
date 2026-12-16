@@ -327,7 +327,7 @@ public final class EntityFollowModule extends Module {
         if (baritoneControlling) {
             baritoneTicks++;
             if (targetDistance <= 4.0 || baritoneTicks > 240
-                || !BaritonePathfinder.isActive()) {
+                || (baritoneTicks > 5 && !BaritonePathfinder.isActive())) {
                 stopBaritone();
                 abilities.flying = true;
                 abilities.setFlyingSpeed(0.05f);
