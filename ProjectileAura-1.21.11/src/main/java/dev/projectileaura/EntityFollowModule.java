@@ -181,10 +181,15 @@ public final class EntityFollowModule extends Module {
 
         if (!goalMoved && BaritoneFollowController.isControlling()) {
             if (BaritoneFollowController.isPathActive()) return;
-            // Baritone may have reached its GoalNear radius, or a server may
-            // have interrupted pathing. Avoid spamming path recalculation.
-            pathRetryTimer = 20;
-            return;
+
+            // A completed GoalNear should already leave us close to the entity.
+            // If still far away, cancel the stale process and request a new goal.
+            if (mc.player.distanceTo(living) <= 3.0) {
+                pathRetryTimer = 20;
+                return;
+            }
+            BaritoneFollowController.cancel();
+            lastGoal = null;
         }
 
         if (BaritoneFollowController.follow(destination, speedMode.get() == SpeedMode.Sprint)) {
@@ -252,7 +257,10 @@ public final class EntityFollowModule extends Module {
             return;
         }
 
+        LivingEntity previousTarget = target;
         target = findTarget();
+        if (target != previousTarget) stopFollowing();
+
         if (target == null) {
             stopFollowing();
             attackTimer = 0;
@@ -263,6 +271,11 @@ public final class EntityFollowModule extends Module {
         if (killAura.get() && distance <= attackRange.get() && PlayerUtils.canSeeEntity(target)) {
             stopFollowing();
             attackTarget(player, target);
+            return;
+        }
+
+        if (!killAura.get() && distance <= 2.5) {
+            stopFollowing();
             return;
         }
 
