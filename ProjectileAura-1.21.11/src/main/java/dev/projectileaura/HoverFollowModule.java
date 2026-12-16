@@ -44,7 +44,6 @@ public final class HoverFollowModule extends Module {
 
     private Entity target;
     private final List<Vec3> path = new ArrayList<>();
-    private int repath;
 
     private LocalPlayer owner;
     private boolean oldFlying;
@@ -58,7 +57,6 @@ public final class HoverFollowModule extends Module {
     public void onActivate() {
         target = null;
         path.clear();
-        repath = 0;
         capturePlayer();
     }
 
@@ -67,7 +65,6 @@ public final class HoverFollowModule extends Module {
         restorePlayer();
         target = null;
         path.clear();
-        repath = 0;
     }
 
     private void capturePlayer() {
@@ -105,13 +102,9 @@ public final class HoverFollowModule extends Module {
         }
         player.getAbilities().flying = true;
 
-        // Re-evaluate every eligible entity every tick so we always follow the nearest one.
-        Entity closestTarget = findTarget();
-        if (closestTarget != target) {
-            target = closestTarget;
-            path.clear();
-            repath = 0;
-        }
+        // Re-evaluate targets every tick, but only accept one with a complete route.
+        Entity reachableTarget = findReachableTarget(player.position());
+        if (reachableTarget != target) target = reachableTarget;
 
         if (target == null) {
             player.setDeltaMovement(Vec3.ZERO);
@@ -128,10 +121,6 @@ public final class HoverFollowModule extends Module {
             return;
         }
 
-        if (--repath <= 0) {
-            findPath(position, goal);
-            repath = 10;
-        }
 
         // Skip to the furthest waypoint reachable without crossing a block.
         for (int i = path.size() - 1; i > 0; i--) {
@@ -163,20 +152,21 @@ public final class HoverFollowModule extends Module {
             && mc.player.distanceTo(entity) <= range.get();
     }
 
-    private Entity findTarget() {
-        Entity best = null;
-        double bestDistance = Double.MAX_VALUE;
-
+    /** Tests candidates nearest-first and accepts only a complete collision-free route. */
+    private Entity findReachableTarget(Vec3 from) {
+        List<Entity> candidates = new ArrayList<>();
         for (Entity entity : mc.level.entitiesForRendering()) {
-            if (!valid(entity)) continue;
-
-            double distance = mc.player.distanceToSqr(entity);
-            if (distance < bestDistance) {
-                best = entity;
-                bestDistance = distance;
-            }
+            if (valid(entity)) candidates.add(entity);
         }
-        return best;
+        candidates.sort(Comparator.comparingDouble(mc.player::distanceToSqr));
+
+        path.clear();
+        for (Entity candidate : candidates) {
+            Vec3 goal = candidate.position().add(0, candidate.getBbHeight() + height.get(), 0);
+            if (clear(from, goal) || findPath(from, goal)) return candidate;
+            path.clear();
+        }
+        return null;
     }
 
     /** Checks whether the player's bounding box fits at this feet position. */
@@ -206,9 +196,10 @@ public final class HoverFollowModule extends Module {
         return new Vec3(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
     }
 
-    /** Bounded A* search. If the goal is unreachable, route toward the closest point found. */
-    private void findPath(Vec3 from, Vec3 to) {
+    /** Bounded A* search. Returns true only when the actual goal is reachable. */
+    private boolean findPath(Vec3 from, Vec3 to) {
         path.clear();
+        if (!fits(to)) return false;
         BlockPos start = BlockPos.containing(from.x, from.y, from.z);
         BlockPos end = BlockPos.containing(to.x, to.y, to.z);
 
@@ -230,6 +221,7 @@ public final class HoverFollowModule extends Module {
                 bestDistance = distance;
             }
             if (node.pos().equals(end)) {
+                if (!clear(center(end), to)) continue;
                 best = node;
                 break;
             }
@@ -244,10 +236,15 @@ public final class HoverFollowModule extends Module {
             }
         }
 
-        for (Node node = best; node != null; node = node.parent()) {
-            path.add(center(node.pos()));
+        if (!best.pos().equals(end)) {
+            path.clear();
+            return false;
         }
+
+        for (Node node = best; node != null; node = node.parent()) path.add(center(node.pos()));
         Collections.reverse(path);
+        if (path.size() > 1) path.remove(0);
+        return true;
     }
 
     @Override
