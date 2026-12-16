@@ -40,10 +40,11 @@ public final class HoverFollowModule extends Module {
 
     private final Setting<Integer> maxNodes = general.add(new IntSetting.Builder()
         .name("max-nodes").description("Pathfinding limit. Higher values allow longer detours but may cause lag.")
-        .defaultValue(6000).min(500).sliderRange(500, 20000).build());
+        .defaultValue(2000).min(500).sliderRange(500, 10000).build());
 
     private Entity target;
     private final List<Vec3> path = new ArrayList<>();
+    private int targetCheckCooldown;
 
     private LocalPlayer owner;
     private boolean oldFlying;
@@ -57,6 +58,7 @@ public final class HoverFollowModule extends Module {
     public void onActivate() {
         target = null;
         path.clear();
+        targetCheckCooldown = 0;
         capturePlayer();
     }
 
@@ -65,6 +67,7 @@ public final class HoverFollowModule extends Module {
         restorePlayer();
         target = null;
         path.clear();
+        targetCheckCooldown = 0;
     }
 
     private void capturePlayer() {
@@ -102,9 +105,12 @@ public final class HoverFollowModule extends Module {
         }
         player.getAbilities().flying = true;
 
-        // Re-evaluate targets every tick, but only accept one with a complete route.
-        Entity reachableTarget = findReachableTarget(player.position());
-        if (reachableTarget != target) target = reachableTarget;
+        // Pathfinding is expensive: rescan at most once every 10 ticks, not every tick.
+        if (target == null || !valid(target) || --targetCheckCooldown <= 0) {
+            Entity reachableTarget = findReachableTarget(player.position());
+            if (reachableTarget != target) target = reachableTarget;
+            targetCheckCooldown = 10;
+        }
 
         if (target == null) {
             player.setDeltaMovement(Vec3.ZERO);
@@ -160,11 +166,14 @@ public final class HoverFollowModule extends Module {
         }
         candidates.sort(Comparator.comparingDouble(mc.player::distanceToSqr));
 
+        // One shared expansion budget for the entire scan, regardless of candidate count.
+        int[] remainingNodes = {maxNodes.get()};
         path.clear();
         for (Entity candidate : candidates) {
             Vec3 goal = candidate.position().add(0, candidate.getBbHeight() + height.get(), 0);
-            if (clear(from, goal) || findPath(from, goal)) return candidate;
+            if (clear(from, goal) || findPath(from, goal, remainingNodes)) return candidate;
             path.clear();
+            if (remainingNodes[0] <= 0) break;
         }
         return null;
     }
@@ -197,7 +206,7 @@ public final class HoverFollowModule extends Module {
     }
 
     /** Bounded A* search. Returns true only when the actual goal is reachable. */
-    private boolean findPath(Vec3 from, Vec3 to) {
+    private boolean findPath(Vec3 from, Vec3 to, int[] remainingNodes) {
         path.clear();
         if (!fits(to)) return false;
         BlockPos start = BlockPos.containing(from.x, from.y, from.z);
@@ -212,9 +221,9 @@ public final class HoverFollowModule extends Module {
         open.add(first);
         seen.add(start);
 
-        int expanded = 0;
         boolean reached = false;
-        while (!open.isEmpty() && expanded++ < maxNodes.get()) {
+        while (!open.isEmpty() && remainingNodes[0] > 0) {
+            remainingNodes[0]--;
             Node node = open.poll();
             double distance = node.pos().distSqr(end);
             if (distance < bestDistance) {
