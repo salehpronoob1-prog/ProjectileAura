@@ -213,6 +213,7 @@ public final class HoverFollowModule extends Module {
         seen.add(start);
 
         int expanded = 0;
+        boolean reached = false;
         while (!open.isEmpty() && expanded++ < maxNodes.get()) {
             Node node = open.poll();
             double distance = node.pos().distSqr(end);
@@ -223,6 +224,7 @@ public final class HoverFollowModule extends Module {
             if (node.pos().equals(end)) {
                 if (!clear(center(end), to)) continue;
                 best = node;
+                reached = true;
                 break;
             }
 
@@ -236,7 +238,7 @@ public final class HoverFollowModule extends Module {
             }
         }
 
-        if (!best.pos().equals(end)) {
+        if (!reached) {
             path.clear();
             return false;
         }
