@@ -237,9 +237,9 @@ public final class EntityFollowModule extends Module {
         }
 
         if (best == null) {
-            // Alternate the preferred side after a failed route check.
+            // No verified detour exists; stop instead of steering into a wall.
             detourSide = -detourSide;
-            return destination.add(side.scale(offset * detourSide)).add(0, offset, 0);
+            return mc.player.position();
         }
         activeWaypoint = best;
         return best;
@@ -403,11 +403,14 @@ public final class EntityFollowModule extends Module {
             ? baritoneWaypoints.get(baritoneWaypointIndex)
             : getSteeringPoint(destination);
         if (!isFlightSegmentClear(player, steeringPoint)) {
+            // Never keep pushing into a collision. Drop the stale route and
+            // request a fresh Baritone path on the next tick.
             baritoneWaypoints.clear();
             baritoneWaypointIndex = 0;
             routeTarget = null;
             baritoneRetryTicks = 0;
-            steeringPoint = destination;
+            player.setDeltaMovement(Vec3.ZERO);
+            return;
         }
         Vec3 difference = steeringPoint.subtract(player.position());
         double distance = difference.length();
