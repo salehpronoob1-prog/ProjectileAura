@@ -133,7 +133,7 @@ public class ProjectileAuraModule extends Module {
 
     private static int namePriority(LivingEntity entity, List<String> filters) {
         if (filters.isEmpty()) return 0;
-        String name = entity.getName().getString().toLowerCase(Locale.ROOT);
+        String name = entity.getDisplayName().getString().toLowerCase(Locale.ROOT);
         for (int i = 0; i < filters.size(); i++) {
             if (name.contains(filters.get(i))) return i;
         }
@@ -317,6 +317,6 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
     }
 
     @Override public String getInfoString() {
-        return lockedTarget == null ? null : lockedTarget.getName().getString();
+        return lockedTarget == null ? null : lockedTarget.getDisplayName().getString();
     }
 }
