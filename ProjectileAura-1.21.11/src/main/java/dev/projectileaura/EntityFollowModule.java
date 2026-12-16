@@ -74,6 +74,10 @@ public final class EntityFollowModule extends Module {
         .name("lock-yaw").description("Keep your horizontal facing direction fixed while following.")
         .defaultValue(true).build());
 
+    private final Setting<Boolean> useBaritone = movement.add(new BoolSetting.Builder()
+        .name("use-baritone").description("Use the installed Baritone pathfinder to walk around blocked routes, then resume flight near the target.")
+        .defaultValue(true).build());
+
     private final Setting<Double> obstacleOffset = movement.add(new DoubleSetting.Builder()
         .name("obstacle-offset").description("How far to steer around detected blocks.")
         .defaultValue(3).min(1).sliderRange(1, 10).decimalPlaces(1).build());
@@ -101,6 +105,8 @@ public final class EntityFollowModule extends Module {
     private int detourSide = 1;
     private Vec3 lastPosition;
     private Vec3 activeWaypoint;
+    private boolean baritoneControlling;
+    private int baritoneTicks;
 
     public EntityFollowModule() {
         super(ProjectileAuraAddon.CATEGORY, "entity-follow",
@@ -114,12 +120,15 @@ public final class EntityFollowModule extends Module {
         stuckTicks = 0;
         lastPosition = null;
         activeWaypoint = null;
+        baritoneControlling = false;
+        baritoneTicks = 0;
         forgetOwner();
         if (mc.player != null) lockedYaw = mc.player.getYRot();
     }
 
     @Override
     public void onDeactivate() {
+        stopBaritone();
         restoreFlight();
         target = null;
         activeWaypoint = null;
@@ -287,7 +296,7 @@ public final class EntityFollowModule extends Module {
             return;
         }
 
-        if (lockYaw.get()) {
+        if (lockYaw.get() && !baritoneControlling) {
             player.setYRot(lockedYaw);
             player.setYHeadRot(lockedYaw);
             player.setYBodyRot(lockedYaw);
@@ -307,6 +316,35 @@ public final class EntityFollowModule extends Module {
 
         Vec3 destination = new Vec3(target.getX(),
             target.getY() + heightOffset.get(), target.getZ());
+
+        // Baritone handles the blocked ground route itself. Once close to the
+        // target, it is canceled and the module resumes its normal flight.
+        double targetDistance = player.position().distanceTo(target.position());
+        if (baritoneControlling) {
+            baritoneTicks++;
+            if (targetDistance <= 4.0 || baritoneTicks > 240
+                || !BaritonePathfinder.isActive()) {
+                stopBaritone();
+                abilities.flying = true;
+                abilities.setFlyingSpeed(0.05f);
+            } else {
+                abilities.flying = false;
+                player.setDeltaMovement(Vec3.ZERO);
+                return;
+            }
+        }
+
+        if (useBaritone.get() && !baritoneControlling && targetDistance > 4.0
+            && !clearPath(player.getEyePosition(), destination)) {
+            if (BaritonePathfinder.start(target.blockPosition())) {
+                baritoneControlling = true;
+                baritoneTicks = 0;
+                abilities.flying = false;
+                player.setDeltaMovement(Vec3.ZERO);
+                return;
+            }
+        }
+
         Vec3 steeringPoint = getSteeringPoint(destination);
         Vec3 difference = steeringPoint.subtract(player.position());
         double distance = difference.length();
@@ -329,6 +367,12 @@ public final class EntityFollowModule extends Module {
         } else {
             clickTimer = 0;
         }
+    }
+
+    private void stopBaritone() {
+        if (baritoneControlling) BaritonePathfinder.cancel();
+        baritoneControlling = false;
+        baritoneTicks = 0;
     }
 
     private void restoreFlight() {
