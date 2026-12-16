@@ -16,7 +16,6 @@ public class ProjectileAuraAddon extends MeteorAddon {
 
     @Override public void onInitialize() {
         Modules.get().add(new ProjectileAuraModule());
-        Modules.get().add(new HoverFollowModule());
         Modules.get().add(new PetBattleModule());
         Modules.get().add(new AutoSlayerModule());
         Modules.get().add(new MiningAuraModule());
