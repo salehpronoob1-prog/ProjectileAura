@@ -167,6 +167,9 @@ public class ProjectileAuraModule extends Module {
 
         List<String> names = new ArrayList<>();
         collectPassengerNames(entity, names, new java.util.HashSet<>(), 0);
+        if (names.isEmpty()) {
+            collectDisplayNames(entity, names, new java.util.HashSet<>(), 0);
+        }
         if (names.isEmpty()) return Integer.MAX_VALUE;
 
         // List order defines priority. Put "Raging Ghost" above "Ghost".
@@ -194,13 +197,18 @@ public class ProjectileAuraModule extends Module {
             if (!normalized.isEmpty() && !names.contains(normalized)) names.add(normalized);
         }
 
-        // Keep normal entity/display names as fallbacks, but never let the
-        // generic carrier name override a custom passenger nametag.
-        String display = normalizeVariantName(entity.getDisplayName().getString());
-        if (!display.isEmpty() && !names.contains(display)) names.add(display);
-
         for (Entity passenger : entity.getPassengers()) {
             collectPassengerNames(passenger, names, visited, depth + 1);
+        }
+    }
+
+    private static void collectDisplayNames(Entity entity, List<String> names,
+                                            Set<java.util.UUID> visited, int depth) {
+        if (entity == null || depth > 8 || !visited.add(entity.getUUID())) return;
+        String display = normalizeVariantName(entity.getDisplayName().getString());
+        if (!display.isEmpty() && !names.contains(display)) names.add(display);
+        for (Entity passenger : entity.getPassengers()) {
+            collectDisplayNames(passenger, names, visited, depth + 1);
         }
     }
 
