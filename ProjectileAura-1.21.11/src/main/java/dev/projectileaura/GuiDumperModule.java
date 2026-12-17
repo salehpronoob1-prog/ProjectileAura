@@ -12,6 +12,8 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.TagValueOutput;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -107,7 +109,9 @@ public class GuiDumperModule extends Module {
         info("Scoreboard name: [%s] | Tags: %s", living.getScoreboardName(), living.getTags());
 
         try {
-            CompoundTag data = living.saveWithoutId(new CompoundTag());
+            TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, mc.level.registryAccess());
+            living.saveWithoutId(output);
+            CompoundTag data = output.buildResult();
             String raw = data.toString();
             info("Saved entity NBT (%d chars):", raw.length());
             // Keep each chat line short enough to remain readable.
