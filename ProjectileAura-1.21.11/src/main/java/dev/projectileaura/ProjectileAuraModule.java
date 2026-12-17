@@ -1,5 +1,6 @@
 package dev.projectileaura;
 
+import meteordevelopment.meteorclient.events.entity.EntityRemovedEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.utils.Utils;
 import meteordevelopment.meteorclient.settings.*;
@@ -54,6 +55,11 @@ public class ProjectileAuraModule extends Module {
         .name("name-contains-priority")
         .description("Matches visible custom nametags as well as entity names. Add only the first word (e.g. Ghost); top entry has highest priority. Empty list targets any selected entity type.")
         .defaultValue(new ArrayList<>()).build());
+
+    private final Setting<Boolean> addKilledName = targeting.add(new BoolSetting.Builder()
+        .name("add-killed-name")
+        .description("Automatically add the name of a killed mob to Name Contains Priority.")
+        .defaultValue(false).build());
 
     private final Setting<Double> range = targeting.add(new DoubleSetting.Builder()
         .name("target-range").description("Maximum target distance; type numbers beyond slider range.")
@@ -129,6 +135,31 @@ public class ProjectileAuraModule extends Module {
             if (!filter.isEmpty()) filters.add(filter);
         }
         return filters;
+    }
+
+    @EventHandler
+    private void onEntityRemoved(EntityRemovedEvent event) {
+        if (!isActive() || !addKilledName.get() || !(event.entity instanceof LivingEntity living)) return;
+        if (living == mc.player || !living.isDeadOrDying()) return;
+
+        // Prefer the server-supplied custom/display name. Formatting codes are
+        // removed by getString(); trim a trailing health/stat segment so the
+        // saved priority remains useful after the mob's health changes.
+        String rawName = (living.getCustomName() != null
+            ? living.getCustomName().getString()
+            : living.getDisplayName().getString()).trim();
+        if (rawName.isEmpty()) return;
+        String capturedName = rawName.replaceAll("\\s+[-+]?\\d.*$", "").trim();
+        if (capturedName.isEmpty()) capturedName = rawName;
+
+        List<String> updated = new ArrayList<>(namePriorities.get());
+        boolean exists = updated.stream().anyMatch(s -> s != null
+            && s.trim().equalsIgnoreCase(capturedName));
+        if (!exists) {
+            updated.add(capturedName);
+            namePriorities.set(updated);
+            info("Added killed mob name to Name Contains Priority: %s", capturedName);
+        }
     }
 
     private static int namePriority(LivingEntity entity, List<String> filters) {
