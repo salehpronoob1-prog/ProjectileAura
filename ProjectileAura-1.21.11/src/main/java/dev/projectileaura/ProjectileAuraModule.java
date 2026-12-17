@@ -142,15 +142,10 @@ public class ProjectileAuraModule extends Module {
         if (!isActive() || !addKilledName.get() || !(event.entity instanceof LivingEntity living)) return;
         if (living == mc.player || !living.isDeadOrDying()) return;
 
-        // Prefer the server-supplied custom/display name. Formatting codes are
-        // removed by getString(); trim a trailing health/stat segment so the
-        // saved priority remains useful after the mob's health changes.
-        String rawName = (living.getCustomName() != null
-            ? living.getCustomName().getString()
-            : living.getDisplayName().getString()).trim();
-        if (rawName.isEmpty()) return;
-        String cleanedName = rawName.replaceAll("\\s+[-+]?\\d.*$", "").trim();
-        final String capturedName = cleanedName.isEmpty() ? rawName : cleanedName;
+        // Use the same displayed-name capture as Entity Follow (PR #13).
+        // This captures the server-provided nametag text, not just the entity type.
+        final String capturedName = living.getDisplayName().getString().trim();
+        if (capturedName.isEmpty()) return;
 
         List<String> updated = new ArrayList<>(namePriorities.get());
         boolean exists = updated.stream().anyMatch(s -> s != null
