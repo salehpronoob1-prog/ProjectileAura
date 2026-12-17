@@ -52,7 +52,7 @@ public class ProjectileAuraModule extends Module {
 
     private final Setting<List<String>> namePriorities = targeting.add(new StringListSetting.Builder()
         .name("name-contains-priority")
-        .description("Ordered name filters: top entry has highest priority. Empty list targets any selected entity type.")
+        .description("Matches visible custom nametags as well as entity names. Add only the first word (e.g. Ghost); top entry has highest priority. Empty list targets any selected entity type.")
         .defaultValue(new ArrayList<>()).build());
 
     private final Setting<Double> range = targeting.add(new DoubleSetting.Builder()
@@ -133,9 +133,22 @@ public class ProjectileAuraModule extends Module {
 
     private static int namePriority(LivingEntity entity, List<String> filters) {
         if (filters.isEmpty()) return 0;
-        String name = entity.getDisplayName().getString().toLowerCase(Locale.ROOT);
+
+        // Server-provided mob nametags are commonly stored as the entity's
+        // custom name. Check that first, then fall back to the normal display
+        // and entity names. Matching a short first word (for example "Ghost")
+        // intentionally ignores changing health text and formatting.
+        String customName = entity.getCustomName() == null
+            ? ""
+            : entity.getCustomName().getString().toLowerCase(Locale.ROOT);
+        String displayName = entity.getDisplayName().getString().toLowerCase(Locale.ROOT);
+        String entityName = entity.getName().getString().toLowerCase(Locale.ROOT);
+
         for (int i = 0; i < filters.size(); i++) {
-            if (name.contains(filters.get(i))) return i;
+            String filter = filters.get(i);
+            if (customName.contains(filter) || displayName.contains(filter) || entityName.contains(filter)) {
+                return i;
+            }
         }
         return Integer.MAX_VALUE;
     }
