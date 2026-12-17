@@ -1,5 +1,6 @@
 package dev.projectileaura;
 
+import meteordevelopment.meteorclient.events.entity.EntityRemovedEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.Setting;
@@ -14,6 +15,9 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -56,6 +60,11 @@ public class GuiDumperModule extends Module {
         .description("Keep a full text backup in the Minecraft gui-dumps folder.")
         .defaultValue(true).build());
 
+    private final Setting<Boolean> dumpKilledMobData = general.add(new BoolSetting.Builder()
+        .name("dump-killed-mob-data")
+        .description("Print the killed mob's entity names and full saved NBT data to chat for nametag debugging.")
+        .defaultValue(false).build());
+
     private final Set<String> dumpedPages = new HashSet<>();
     private final StringBuilder allPages = new StringBuilder();
     private AbstractContainerScreen<?> currentScreen;
@@ -79,6 +88,38 @@ public class GuiDumperModule extends Module {
     public void onDeactivate() {
         // Text already copied to the clipboard and saved on disk remains intact.
         resetSession();
+    }
+
+    @EventHandler
+    private void onEntityRemoved(EntityRemovedEvent event) {
+        if (!isActive() || !dumpKilledMobData.get()) return;
+        if (!(event.entity instanceof LivingEntity living) || living instanceof Player) return;
+        if (!living.isDeadOrDying()) return;
+
+        info("===== KILLED MOB DATA BEGIN =====");
+        info("Type: %s | Entity ID: %d | UUID: %s",
+            BuiltInRegistries.ENTITY_TYPE.getKey(living.getType()), living.getId(), living.getUUID());
+        info("Custom name: [%s]", living.getCustomName() == null ? "<null>" : living.getCustomName().getString());
+        info("Display name: [%s]", living.getDisplayName().getString());
+        info("Entity name: [%s]", living.getName().getString());
+        info("Position: %s | Health: %s / %s",
+            living.position(), living.getHealth(), living.getMaxHealth());
+        info("Scoreboard name: [%s] | Tags: %s", living.getScoreboardName(), living.getTags());
+
+        try {
+            CompoundTag data = living.saveWithoutId(new CompoundTag());
+            String raw = data.toString();
+            info("Saved entity NBT (%d chars):", raw.length());
+            // Keep each chat line short enough to remain readable.
+            int chunkSize = 180;
+            for (int i = 0; i < raw.length(); i += chunkSize) {
+                info("NBT %d: %s", (i / chunkSize) + 1,
+                    raw.substring(i, Math.min(raw.length(), i + chunkSize)));
+            }
+        } catch (Exception exception) {
+            error("Could not serialize killed mob NBT: %s", exception.getMessage());
+        }
+        info("===== KILLED MOB DATA END =====");
     }
 
     @EventHandler
