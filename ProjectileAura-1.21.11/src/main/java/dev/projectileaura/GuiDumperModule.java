@@ -11,15 +11,13 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.TagValueOutput;
-import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.EquipmentSlot;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -108,20 +106,14 @@ public class GuiDumperModule extends Module {
             living.position(), living.getHealth(), living.getMaxHealth());
         info("Scoreboard name: [%s] | Tags: %s", living.getScoreboardName(), living.getTags());
 
-        try {
-            TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, mc.level.registryAccess());
-            living.saveWithoutId(output);
-            CompoundTag data = output.buildResult();
-            String raw = data.toString();
-            info("Saved entity NBT (%d chars):", raw.length());
-            // Keep each chat line short enough to remain readable.
-            int chunkSize = 180;
-            for (int i = 0; i < raw.length(); i += chunkSize) {
-                info("NBT %d: %s", (i / chunkSize) + 1,
-                    raw.substring(i, Math.min(raw.length(), i + chunkSize)));
+        info("Absorption: %s | Armor: %d | Effects: %s",
+            living.getAbsorptionAmount(), living.getArmorValue(), living.getActiveEffects());
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            ItemStack equipped = living.getItemBySlot(slot);
+            if (!equipped.isEmpty()) {
+                info("Equipment %s: %s x%d | Components: %s",
+                    slot, equipped.getHoverName().getString(), equipped.getCount(), equipped.getComponents());
             }
-        } catch (Exception exception) {
-            error("Could not serialize killed mob NBT: %s", exception.getMessage());
         }
         info("===== KILLED MOB DATA END =====");
     }
