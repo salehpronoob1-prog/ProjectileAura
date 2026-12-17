@@ -11,6 +11,7 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -105,6 +106,28 @@ public class GuiDumperModule extends Module {
         info("Position: %s | Health: %s / %s",
             living.position(), living.getHealth(), living.getMaxHealth());
         info("Scoreboard name: [%s] | Tags: %s", living.getScoreboardName(), living.getTags());
+
+        var team = living.getTeam();
+        if (team != null) {
+            info("Team: [%s] | Prefix: [%s] | Suffix: [%s] | Color: %s",
+                team.getName(), team.getPlayerPrefix().getString(),
+                team.getPlayerSuffix().getString(), team.getColor());
+        } else {
+            info("Team: <none>");
+        }
+
+        // Dump the entity's actual server-synchronized metadata, not just saved NBT.
+        java.util.List<SynchedEntityData.DataValue<?>> syncedData =
+            living.getEntityData().getNonDefaultValues();
+        if (syncedData == null || syncedData.isEmpty()) {
+            info("Synced entity data: <no non-default values>");
+        } else {
+            info("Synced entity data (%d entries):", syncedData.size());
+            for (SynchedEntityData.DataValue<?> value : syncedData) {
+                info("DATA id=%d | serializer=%s | value=%s",
+                    value.id(), value.serializer(), value.value());
+            }
+        }
 
         info("Absorption: %s | Armor: %d | Effects: %s",
             living.getAbsorptionAmount(), living.getArmorValue(), living.getActiveEffects());
