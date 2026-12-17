@@ -53,8 +53,8 @@ public class ProjectileAuraModule extends Module {
 
     private final Setting<List<String>> namePriorities = targeting.add(new StringListSetting.Builder()
         .name("name-contains-priority")
-        .description("Matches visible custom nametags as well as entity names. Add only the first word (e.g. Ghost); top entry has highest priority. Empty list targets any selected entity type.")
-        .defaultValue(new ArrayList<>()).build());
+        .description("Matches names on the entity and all nested passengers. More specific variants should be placed above general names (Raging Ghost above Ghost).")
+        .defaultValue(new ArrayList<>(List.of("Raging Ghost", "Ghost"))).build());
 
     private final Setting<Boolean> addKilledName = targeting.add(new BoolSetting.Builder()
         .name("add-killed-name")
@@ -142,41 +142,90 @@ public class ProjectileAuraModule extends Module {
         if (!isActive() || !addKilledName.get() || !(event.entity instanceof LivingEntity living)) return;
         if (living == mc.player || !living.isDeadOrDying()) return;
 
-        // Use the same displayed-name capture as Entity Follow (PR #13).
-        // This captures the server-provided nametag text, not just the entity type.
-        final String capturedName = living.getDisplayName().getString().trim();
-        if (capturedName.isEmpty()) return;
+        // Learn the visible custom name from the carrier or any nested passenger.
+        List<String> capturedNames = new ArrayList<>();
+        collectPassengerNames(living, capturedNames, new java.util.HashSet<>(), 0);
+        if (capturedNames.isEmpty()) return;
 
         List<String> updated = new ArrayList<>(namePriorities.get());
-        boolean exists = updated.stream().anyMatch(s -> s != null
-            && s.trim().equalsIgnoreCase(capturedName));
-        if (!exists) {
-            updated.add(capturedName);
-            namePriorities.set(updated);
-            info("Added killed mob name to Name Contains Priority: %s", capturedName);
+        boolean changed = false;
+        for (String capturedName : capturedNames) {
+            boolean exists = updated.stream().anyMatch(s -> s != null
+                && s.trim().equalsIgnoreCase(capturedName));
+            if (!exists) {
+                // Newly discovered variants go above broad defaults such as "Ghost".
+                updated.add(0, capturedName);
+                changed = true;
+                info("Learned mob variant: %s", capturedName);
+            }
         }
+        if (changed) namePriorities.set(updated);
     }
 
     private static int namePriority(LivingEntity entity, List<String> filters) {
         if (filters.isEmpty()) return 0;
 
-        // Server-provided mob nametags are commonly stored as the entity's
-        // custom name. Check that first, then fall back to the normal display
-        // and entity names. Matching a short first word (for example "Ghost")
-        // intentionally ignores changing health text and formatting.
-        String customName = entity.getCustomName() == null
-            ? ""
-            : entity.getCustomName().getString().toLowerCase(Locale.ROOT);
-        String displayName = entity.getDisplayName().getString().toLowerCase(Locale.ROOT);
-        String entityName = entity.getName().getString().toLowerCase(Locale.ROOT);
+        List<String> names = new ArrayList<>();
+        collectPassengerNames(entity, names, new java.util.HashSet<>(), 0);
+        if (names.isEmpty()) return Integer.MAX_VALUE;
 
+        // List order defines priority. Put "Raging Ghost" above "Ghost".
         for (int i = 0; i < filters.size(); i++) {
-            String filter = filters.get(i);
-            if (customName.contains(filter) || displayName.contains(filter) || entityName.contains(filter)) {
-                return i;
+            String filter = normalizeVariantName(filters.get(i));
+            if (filter.isEmpty()) continue;
+            for (String name : names) {
+                if (containsWholePhrase(name, filter)) return i;
             }
         }
         return Integer.MAX_VALUE;
+    }
+
+    /**
+     * Collects custom names recursively. Server minions often put the real
+     * display name on an invisible Area Effect Cloud passenger instead of
+     * on the visible carrier entity.
+     */
+    private static void collectPassengerNames(Entity entity, List<String> names,
+                                              Set<java.util.UUID> visited, int depth) {
+        if (entity == null || depth > 8 || !visited.add(entity.getUUID())) return;
+
+        if (entity.getCustomName() != null) {
+            String normalized = normalizeVariantName(entity.getCustomName().getString());
+            if (!normalized.isEmpty() && !names.contains(normalized)) names.add(normalized);
+        }
+
+        // Keep normal entity/display names as fallbacks, but never let the
+        // generic carrier name override a custom passenger nametag.
+        String display = normalizeVariantName(entity.getDisplayName().getString());
+        if (!display.isEmpty() && !names.contains(display)) names.add(display);
+
+        for (Entity passenger : entity.getPassengers()) {
+            collectPassengerNames(passenger, names, visited, depth + 1);
+        }
+    }
+
+    /**
+     * Removes formatting-only symbols and trailing health counters, turning
+     * e.g. "Ghost ۞ 65.97B/66.66B ❤" into "Ghost".
+     */
+    private static String normalizeVariantName(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String value = raw.replaceAll("(?i)\\s*[0-9][0-9,.]*\\s*[KMBTQ]?\\s*/\\s*[0-9][0-9,.]*\\s*[KMBTQ]?.*$", "");
+        value = value.replaceAll("[^\\p{L}\\p{N}\\s'’-]", " ");
+        value = value.replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
+        return value;
+    }
+
+    private static boolean containsWholePhrase(String text, String phrase) {
+        int from = 0;
+        while ((from = text.indexOf(phrase, from)) >= 0) {
+            int end = from + phrase.length();
+            boolean leftBoundary = from == 0 || !Character.isLetterOrDigit(text.codePointBefore(from));
+            boolean rightBoundary = end == text.length() || !Character.isLetterOrDigit(text.codePointAt(end));
+            if (leftBoundary && rightBoundary) return true;
+            from = end;
+        }
+        return false;
     }
 
     private static final long SAFETY_RESCAN_NANOS = 30_000_000_000L;
@@ -356,6 +405,9 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
     }
 
     @Override public String getInfoString() {
-        return lockedTarget == null ? null : lockedTarget.getDisplayName().getString();
+        if (lockedTarget == null) return null;
+        List<String> names = new ArrayList<>();
+        collectPassengerNames(lockedTarget, names, new java.util.HashSet<>(), 0);
+        return names.isEmpty() ? lockedTarget.getDisplayName().getString() : names.get(0);
     }
 }
