@@ -10,6 +10,9 @@ import meteordevelopment.orbit.EventHandler;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.TagValueOutput;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -65,12 +68,12 @@ public class GuiDumperModule extends Module {
 
     private final Setting<Boolean> dumpKilledMobData = general.add(new BoolSetting.Builder()
         .name("dump-killed-mob-data")
-        .description("Print the killed mob's entity names and full saved NBT data to chat for nametag debugging.")
+        .description("Collect all client-accessible entity clues on death and automatically copy the full report to the clipboard.")
         .defaultValue(false).build());
 
     private final Setting<Boolean> dumpTargetScoreboard = general.add(new BoolSetting.Builder()
         .name("dump-target-scoreboard-data")
-        .description("Print live name and scoreboard-team data for the entity under your crosshair when it changes.")
+        .description("Collect a full report for the entity under your crosshair when it changes and copy it to your clipboard.")
         .defaultValue(false).build());
 
     private final Set<String> dumpedPages = new HashSet<>();
@@ -105,34 +108,15 @@ public class GuiDumperModule extends Module {
             lastTargetDumped = null;
             return;
         }
-
         if (!(mc.hitResult instanceof EntityHitResult hit)) {
             lastTargetDumped = null;
             return;
         }
-
         Entity target = hit.getEntity();
         String targetId = target.getUUID().toString();
         if (targetId.equals(lastTargetDumped)) return;
         lastTargetDumped = targetId;
-
-        info("===== LIVE TARGET SCOREBOARD DATA BEGIN =====");
-        info("Type: %s | Entity ID: %d | UUID: %s",
-            BuiltInRegistries.ENTITY_TYPE.getKey(target.getType()), target.getId(), target.getUUID());
-        info("Custom name: [%s]", target.getCustomName() == null ? "<null>" : target.getCustomName().getString());
-        info("Display name: [%s] | Entity name: [%s]",
-            target.getDisplayName().getString(), target.getName().getString());
-        info("Scoreboard name: [%s] | Tags: %s", target.getScoreboardName(), target.getTags());
-
-        var team = target.getTeam();
-        if (team != null) {
-            info("Scoreboard team: [%s] | Prefix: [%s] | Suffix: [%s] | Color: %s",
-                team.getName(), team.getPlayerPrefix().getString(),
-                team.getPlayerSuffix().getString(), team.getColor());
-        } else {
-            info("Scoreboard team: <none>");
-        }
-        info("===== LIVE TARGET SCOREBOARD DATA END =====");
+        publishEntityReport(target, "LIVE TARGET");
     }
 
     @EventHandler
@@ -140,51 +124,81 @@ public class GuiDumperModule extends Module {
         if (!isActive() || !dumpKilledMobData.get()) return;
         if (!(event.entity instanceof LivingEntity living) || living instanceof Player) return;
         if (!living.isDeadOrDying()) return;
-
-        info("===== KILLED MOB DATA BEGIN =====");
-        info("Type: %s | Entity ID: %d | UUID: %s",
-            BuiltInRegistries.ENTITY_TYPE.getKey(living.getType()), living.getId(), living.getUUID());
-        info("Custom name: [%s]", living.getCustomName() == null ? "<null>" : living.getCustomName().getString());
-        info("Display name: [%s]", living.getDisplayName().getString());
-        info("Entity name: [%s]", living.getName().getString());
-        info("Position: %s | Health: %s / %s",
-            living.position(), living.getHealth(), living.getMaxHealth());
-        info("Scoreboard name: [%s] | Tags: %s", living.getScoreboardName(), living.getTags());
-
-        var team = living.getTeam();
-        if (team != null) {
-            info("Team: [%s] | Prefix: [%s] | Suffix: [%s] | Color: %s",
-                team.getName(), team.getPlayerPrefix().getString(),
-                team.getPlayerSuffix().getString(), team.getColor());
-        } else {
-            info("Team: <none>");
-        }
-
-        // Dump the entity's actual server-synchronized metadata, not just saved NBT.
-        java.util.List<SynchedEntityData.DataValue<?>> syncedData =
-            living.getEntityData().getNonDefaultValues();
-        if (syncedData == null || syncedData.isEmpty()) {
-            info("Synced entity data: <no non-default values>");
-        } else {
-            info("Synced entity data (%d entries):", syncedData.size());
-            for (SynchedEntityData.DataValue<?> value : syncedData) {
-                info("DATA id=%d | serializer=%s | value=%s",
-                    value.id(), value.serializer(), value.value());
-            }
-        }
-
-        info("Absorption: %s | Armor: %d | Effects: %s",
-            living.getAbsorptionAmount(), living.getArmorValue(), living.getActiveEffects());
-        for (EquipmentSlot slot : EquipmentSlot.values()) {
-            ItemStack equipped = living.getItemBySlot(slot);
-            if (!equipped.isEmpty()) {
-                info("Equipment %s: %s x%d | Components: %s",
-                    slot, equipped.getHoverName().getString(), equipped.getCount(), equipped.getComponents());
-            }
-        }
-        info("===== KILLED MOB DATA END =====");
+        publishEntityReport(living, "KILLED MOB");
     }
 
+    private void publishEntityReport(Entity entity, String heading) {
+        StringBuilder report = new StringBuilder(8192);
+        line(report, "========== " + heading + " REPORT ==========");
+        line(report, "Entity type: " + BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+        line(report, "Java class: " + entity.getClass().getName());
+        line(report, "Entity ID: " + entity.getId());
+        line(report, "UUID: " + entity.getUUID());
+        line(report, "Custom name: " + (entity.getCustomName() == null ? "<null>" : entity.getCustomName().getString()));
+        line(report, "Custom name component: " + entity.getCustomName());
+        line(report, "Display name: " + entity.getDisplayName().getString());
+        line(report, "Display component: " + entity.getDisplayName());
+        line(report, "Entity name: " + entity.getName().getString());
+        line(report, "Scoreboard name: " + entity.getScoreboardName());
+        line(report, "Tags: " + entity.getTags());
+        var team = entity.getTeam();
+        if (team == null) line(report, "Scoreboard team: <none>");
+        else {
+            line(report, "Scoreboard team: " + team.getName());
+            line(report, "Team prefix: " + team.getPlayerPrefix());
+            line(report, "Team suffix: " + team.getPlayerSuffix());
+            line(report, "Team color: " + team.getColor());
+        }
+        line(report, "Position: " + entity.position());
+        line(report, "Block position: " + entity.blockPosition());
+        line(report, "Velocity: " + entity.getDeltaMovement());
+        line(report, "Rotation: yaw=" + entity.getYRot() + ", pitch=" + entity.getXRot());
+        line(report, "Bounding box: " + entity.getBoundingBox());
+        line(report, "Pose: " + entity.getPose());
+        line(report, "On ground: " + entity.onGround());
+        line(report, "Alive: " + entity.isAlive());
+        line(report, "Invisible: " + entity.isInvisible());
+        line(report, "Glowing: " + entity.isCurrentlyGlowing());
+        line(report, "Silent: " + entity.isSilent());
+        line(report, "No gravity: " + entity.isNoGravity());
+        line(report, "Invulnerable: " + entity.isInvulnerable());
+        line(report, "Vehicle: " + (entity.getVehicle() == null ? "<none>" : entity.getVehicle().getUUID()));
+        line(report, "Passengers: " + entity.getPassengers().stream().map(p -> p.getType() + "/" + p.getUUID()).toList());
+        if (entity instanceof LivingEntity living) {
+            line(report, "Health: " + living.getHealth() + " / " + living.getMaxHealth());
+            line(report, "Absorption: " + living.getAbsorptionAmount());
+            line(report, "Armor value: " + living.getArmorValue());
+            line(report, "Active effects: " + living.getActiveEffects());
+            for (EquipmentSlot slot : EquipmentSlot.values()) {
+                ItemStack stack = living.getItemBySlot(slot);
+                line(report, "Equipment " + slot + ": " + (stack.isEmpty() ? "<empty>" : stack.getHoverName().getString() + " x" + stack.getCount() + " | item=" + BuiltInRegistries.ITEM.getKey(stack.getItem()) + " | components=" + stack.getComponents()));
+            }
+            try {
+                var values = living.getEntityData().getNonDefaultValues();
+                line(report, "Synced entity data count: " + (values == null ? 0 : values.size()));
+                if (values != null) for (var value : values) line(report, "Synced data: id=" + value.id() + " | serializer=" + value.serializer() + " | value=" + value.value());
+            } catch (Exception exception) { line(report, "Synced entity data error: " + exception); }
+        }
+        try {
+            TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, mc.level.registryAccess());
+            entity.saveWithoutId(output);
+            CompoundTag data = output.buildResult();
+            line(report, "===== FULL SAVED ENTITY NBT (" + data.toString().length() + " chars) =====");
+            line(report, data.toString());
+        } catch (Exception exception) { line(report, "Saved entity NBT error: " + exception); }
+        line(report, "========== END " + heading + " REPORT ==========");
+        String result = report.toString();
+        try {
+            mc.keyboardHandler.setClipboard(result);
+            info("%s report copied to clipboard (%d characters). Paste with Ctrl+V.", heading, result.length());
+        } catch (Exception exception) { error("Could not copy %s report: %s", heading.toLowerCase(), exception.getMessage()); }
+        int chunkSize = 180;
+        for (int i = 0; i < result.length(); i += chunkSize) info("%s", result.substring(i, Math.min(result.length(), i + chunkSize)));
+    }
+
+    private static void line(StringBuilder output, String value) {
+        output.append(value).append('\n');
+    }
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.player == null || mc.level == null
