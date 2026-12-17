@@ -16,9 +16,11 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.phys.EntityHitResult;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -66,6 +68,11 @@ public class GuiDumperModule extends Module {
         .description("Print the killed mob's entity names and full saved NBT data to chat for nametag debugging.")
         .defaultValue(false).build());
 
+    private final Setting<Boolean> dumpTargetScoreboard = general.add(new BoolSetting.Builder()
+        .name("dump-target-scoreboard-data")
+        .description("Print live name and scoreboard-team data for the entity under your crosshair when it changes.")
+        .defaultValue(false).build());
+
     private final Set<String> dumpedPages = new HashSet<>();
     private final StringBuilder allPages = new StringBuilder();
     private AbstractContainerScreen<?> currentScreen;
@@ -74,6 +81,7 @@ public class GuiDumperModule extends Module {
     private int tickCounter;
     private int pageNumber;
     private Path outputFile;
+    private String lastTargetDumped;
 
     public GuiDumperModule() {
         super(ProjectileAuraAddon.UTILITIES, "gui-dumper",
@@ -89,6 +97,42 @@ public class GuiDumperModule extends Module {
     public void onDeactivate() {
         // Text already copied to the clipboard and saved on disk remains intact.
         resetSession();
+    }
+
+    @EventHandler
+    private void onTargetTick(TickEvent.Post event) {
+        if (!isActive() || !dumpTargetScoreboard.get() || mc.player == null || mc.level == null) {
+            lastTargetDumped = null;
+            return;
+        }
+
+        if (!(mc.hitResult instanceof EntityHitResult hit)) {
+            lastTargetDumped = null;
+            return;
+        }
+
+        Entity target = hit.getEntity();
+        String targetId = target.getUUID().toString();
+        if (targetId.equals(lastTargetDumped)) return;
+        lastTargetDumped = targetId;
+
+        info("===== LIVE TARGET SCOREBOARD DATA BEGIN =====");
+        info("Type: %s | Entity ID: %d | UUID: %s",
+            BuiltInRegistries.ENTITY_TYPE.getKey(target.getType()), target.getId(), target.getUUID());
+        info("Custom name: [%s]", target.getCustomName() == null ? "<null>" : target.getCustomName().getString());
+        info("Display name: [%s] | Entity name: [%s]",
+            target.getDisplayName().getString(), target.getName().getString());
+        info("Scoreboard name: [%s] | Tags: %s", target.getScoreboardName(), target.getTags());
+
+        var team = target.getTeam();
+        if (team != null) {
+            info("Scoreboard team: [%s] | Prefix: [%s] | Suffix: [%s] | Color: %s",
+                team.getName(), team.getPlayerPrefix().getString(),
+                team.getPlayerSuffix().getString(), team.getColor());
+        } else {
+            info("Scoreboard team: <none>");
+        }
+        info("===== LIVE TARGET SCOREBOARD DATA END =====");
     }
 
     @EventHandler
@@ -287,6 +331,7 @@ public class GuiDumperModule extends Module {
         clearCurrentScreen();
         pageNumber = 0;
         outputFile = null;
+        lastTargetDumped = null;
     }
 
     @Override
