@@ -149,8 +149,8 @@ public class ProjectileAuraModule extends Module {
             ? living.getCustomName().getString()
             : living.getDisplayName().getString()).trim();
         if (rawName.isEmpty()) return;
-        String capturedName = rawName.replaceAll("\\s+[-+]?\\d.*$", "").trim();
-        if (capturedName.isEmpty()) capturedName = rawName;
+        String cleanedName = rawName.replaceAll("\\s+[-+]?\\d.*$", "").trim();
+        final String capturedName = cleanedName.isEmpty() ? rawName : cleanedName;
 
         List<String> updated = new ArrayList<>(namePriorities.get());
         boolean exists = updated.stream().anyMatch(s -> s != null
