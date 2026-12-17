@@ -59,8 +59,8 @@ public class ProjectileAuraModule extends Module {
 
     private final Setting<Boolean> addKilledName = targeting.add(new BoolSetting.Builder()
         .name("add-killed-name")
-        .description("Automatically add the name of a killed mob to Name Contains Priority.")
-        .defaultValue(false).build());
+        .description("Automatically learn custom passenger nametags from nearby selected mob types and add newly discovered variants to Name Contains Priority.")
+        .defaultValue(true).build());
 
     private final Setting<Double> range = targeting.add(new DoubleSetting.Builder()
         .name("target-range").description("Maximum target distance; type numbers beyond slider range.")
@@ -338,12 +338,37 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
 }
 
 
+    private void learnVisibleVariants() {
+        if (!addKilledName.get() || mc.level == null) return;
+        List<String> discovered = new ArrayList<>();
+        for (var entity : mc.level.entitiesForRendering()) {
+            if (!(entity instanceof LivingEntity living) || living == mc.player) continue;
+            if (!entities.get().contains(living.getType())) continue;
+            collectPassengerNames(living, discovered, new java.util.HashSet<>(), 0);
+        }
+        if (discovered.isEmpty()) return;
+
+        List<String> updated = new ArrayList<>(namePriorities.get());
+        boolean changed = false;
+        for (String name : discovered) {
+            boolean exists = updated.stream().anyMatch(s -> s != null
+                && normalizeVariantName(s).equalsIgnoreCase(name));
+            if (!exists) {
+                updated.add(0, name);
+                changed = true;
+                info("Discovered mob variant: %s", name);
+            }
+        }
+        if (changed) namePriorities.set(updated);
+    }
+
     @EventHandler private void onTick(TickEvent.Pre event) {
         if (mc.player == null || mc.level == null) {
             resetTarget();
             return;
         }
 
+        learnVisibleVariants();
         List<String> filters = normalizedNamePriorities();
         double limitSquared = range.get() * range.get();
         if (!Double.isFinite(limitSquared)) { resetTarget(); return; }
