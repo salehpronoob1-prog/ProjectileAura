@@ -254,8 +254,14 @@ public class ProjectileAuraModule extends Module {
         namePriorities.set(new ArrayList<>());
         super.fromTag(tag);
         String oldFilter = legacyNameContains.get().trim();
-        if (namePriorities.get().isEmpty() && !oldFilter.isEmpty()) {
-            namePriorities.set(new ArrayList<>(List.of(oldFilter)));
+        if (namePriorities.get().isEmpty()) {
+            if (!oldFilter.isEmpty()) {
+                namePriorities.set(new ArrayList<>(List.of(oldFilter)));
+            } else {
+                // Seed existing profiles as well as fresh installs with the
+                // known variants, with the more specific one first.
+                namePriorities.set(new ArrayList<>(List.of("Raging Ghost", "Ghost")));
+            }
         }
         legacyNameContains.set("");
         return this;
