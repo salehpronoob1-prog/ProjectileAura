@@ -19,6 +19,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.HashSet;
+import java.util.UUID;
 
 /** Projectile combat with ordered name priorities and closest-first selection within each priority. */
 public class ProjectileAuraModule extends Module {
@@ -107,6 +109,11 @@ public class ProjectileAuraModule extends Module {
         .description("Keep firing while inventory and other client screens are open. Can interact with menus depending on the server.")
         .defaultValue(true).visible(autoFire::get).build());
 
+    private final Setting<Boolean> oneClickPerTarget = attack.add(new BoolSetting.Builder()
+        .name("one-click-per-target")
+        .description("When enabled, sends exactly one left-click for each target UUID instead of repeating auto-fire. This does not guarantee a kill.")
+        .defaultValue(false).visible(autoFire::get).build());
+
     private final Setting<Integer> fireInterval = attack.add(new IntSetting.Builder()
         .name("fire-interval-ticks").description("Minimum client ticks between left clicks (20 ticks = about 1 second).")
         .defaultValue(5).min(1).sliderRange(1, 40)
@@ -118,6 +125,12 @@ public class ProjectileAuraModule extends Module {
         .decimalPlaces(2).onSliderRelease().visible(autoFire::get).build());
 
     private static volatile long lastAutoFireNanos;
+    private static volatile boolean routePriorityActive;
+    private final Set<UUID> oneClickTargets = new HashSet<>();
+
+    public static boolean hasRoutePriority() {
+        return routePriorityActive;
+    }
 
     public static long getLastAutoFireNanos() {
         return lastAutoFireNanos;
@@ -268,11 +281,17 @@ public class ProjectileAuraModule extends Module {
     }
 
     @Override public void onActivate() {
+        routePriorityActive = false;
+        oneClickTargets.clear();
         resetTarget();
         nextSafetyRescan = System.nanoTime() + SAFETY_RESCAN_NANOS;
     }
 
-    @Override public void onDeactivate() { resetTarget(); }
+    @Override public void onDeactivate() {
+        routePriorityActive = false;
+        oneClickTargets.clear();
+        resetTarget();
+    }
 
     private void resetTarget() {
         lockedTarget = null;
@@ -364,6 +383,7 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
 
     @EventHandler private void onTick(TickEvent.Pre event) {
         if (mc.player == null || mc.level == null) {
+            routePriorityActive = false;
             resetTarget();
             return;
         }
@@ -389,6 +409,7 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
             fireTimer = 0;
         }
         lockedTarget = target;
+        routePriorityActive = target != null && aim.get();
 
         // Always update target selection even with auto-aim disabled.
         if (target == null || !aim.get()) return;
@@ -434,7 +455,9 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
         double yawError = Math.abs(Math.IEEEremainder(desiredYaw - mc.player.getYRot(), 360.0));
         double pitchError = Math.abs(desiredPitch - mc.player.getXRot());
         if (yawError <= fireTolerance.get() && pitchError <= fireTolerance.get()) {
+            if (oneClickPerTarget.get() && oneClickTargets.contains(target.getUUID())) return;
             Utils.leftClick();
+            if (oneClickPerTarget.get()) oneClickTargets.add(target.getUUID());
             lastAutoFireNanos = System.nanoTime();
             fireTimer = 0;
         }

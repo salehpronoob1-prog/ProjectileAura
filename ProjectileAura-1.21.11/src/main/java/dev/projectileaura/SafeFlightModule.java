@@ -9,6 +9,7 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Abilities;
+import net.minecraft.world.phys.Vec3;
 
 /** Independent client-side flight with a null-safe connection lifecycle. */
 public final class SafeFlightModule extends Module {
@@ -76,6 +77,10 @@ public final class SafeFlightModule extends Module {
             abilities.setFlyingSpeed(speed.get().floatValue());
         } else {
             abilities.flying = false;
+            if (FlightRouteModule.isControlling()) {
+                player.setDeltaMovement(FlightRouteModule.getDesiredVelocity());
+                return;
+            }
             double forward = 0, strafe = 0, vertical = 0;
             if (mc.screen == null) {
                 forward = (mc.options.keyUp.isDown() ? 1 : 0)
