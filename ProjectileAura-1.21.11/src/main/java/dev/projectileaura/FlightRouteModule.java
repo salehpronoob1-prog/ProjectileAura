@@ -211,7 +211,15 @@ public final class FlightRouteModule extends Module {
 
         double radius = waypointRadius.get();
         if (distanceSquared <= radius * radius) {
-            advanceWaypoint();
+            if (!advanceWaypoint()) {
+                playback.set(false);
+                wasPlaying = false;
+                controlling = false;
+                desiredVelocity = Vec3.ZERO;
+                smoothedVelocity = Vec3.ZERO;
+                mc.player.setDeltaMovement(Vec3.ZERO);
+                return;
+            }
             destination = points.get(waypoint);
             difference = destination.subtract(current);
             distanceSquared = difference.lengthSqr();
@@ -248,19 +256,15 @@ public final class FlightRouteModule extends Module {
         smoothedVelocity = Vec3.ZERO;
     }
 
-    private void advanceWaypoint() {
+    private boolean advanceWaypoint() {
         int next = waypoint + direction;
         if (next < 0 || next >= points.size()) {
-            if (!loop.get()) {
-                playback.set(false);
-                controlling = false;
-                desiredVelocity = Vec3.ZERO;
-                return;
-            }
+            if (!loop.get()) return false;
             direction = -direction;
             next = waypoint + direction;
         }
         waypoint = next;
+        return true;
     }
 
     @Override

@@ -449,13 +449,13 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
         // Optionally run while screens are open, as requested for inventory use.
         // Meteor's Utils.leftClick invokes the in-game attack action directly.
         if (!autoFire.get() || (mc.screen != null && !fireInGuis.get())) return;
+        if (oneClickPerTarget.get() && oneClickTargets.contains(target.getUUID())) return;
         fireTimer++;
         if (fireTimer < fireInterval.get()) return;
 
         double yawError = Math.abs(Math.IEEEremainder(desiredYaw - mc.player.getYRot(), 360.0));
         double pitchError = Math.abs(desiredPitch - mc.player.getXRot());
         if (yawError <= fireTolerance.get() && pitchError <= fireTolerance.get()) {
-            if (oneClickPerTarget.get() && oneClickTargets.contains(target.getUUID())) return;
             Utils.leftClick();
             if (oneClickPerTarget.get()) oneClickTargets.add(target.getUUID());
             lastAutoFireNanos = System.nanoTime();
