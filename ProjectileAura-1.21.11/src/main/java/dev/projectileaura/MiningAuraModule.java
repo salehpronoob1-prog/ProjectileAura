@@ -85,7 +85,7 @@ public class MiningAuraModule extends Module {
             world = mc.level;
         }
         if (mc.player == null || mc.level == null || mc.gameMode == null
-            || !mc.player.isAlive() || mc.player.isSpectator() || mc.screen != null) {
+            || !mc.player.isAlive() || mc.player.isSpectator()) {
             stop();
             return;
         }
