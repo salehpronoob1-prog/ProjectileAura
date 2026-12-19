@@ -42,6 +42,11 @@ public final class FlightRouteModule extends Module {
         .description("Reverse at each endpoint and repeat indefinitely.")
         .defaultValue(true).build());
 
+    private final Setting<Boolean> moveDuringProjectileAura = route.add(new BoolSetting.Builder()
+        .name("move-during-projectile-aura")
+        .description("Keep following the route while ProjectileAura has a target. Disable to pause route movement during combat.")
+        .defaultValue(false).build());
+
     private final Setting<Double> speed = route.add(new DoubleSetting.Builder()
         .name("speed")
         .description("Flight speed in blocks per tick. Movement is independent of yaw.")
@@ -188,6 +193,14 @@ public final class FlightRouteModule extends Module {
         if (!wasPlaying) initializePlayback(mc.player.position());
         wasPlaying = true;
         controlling = true;
+
+        // Preserve the original pause behavior unless the user enables movement during combat.
+        if (!moveDuringProjectileAura.get() && ProjectileAuraModule.hasRoutePriority()) {
+            desiredVelocity = Vec3.ZERO;
+            smoothedVelocity = Vec3.ZERO;
+            mc.player.setDeltaMovement(Vec3.ZERO);
+            return;
+        }
 
         Vec3 current = mc.player.position();
         Vec3 destination = points.get(waypoint);
