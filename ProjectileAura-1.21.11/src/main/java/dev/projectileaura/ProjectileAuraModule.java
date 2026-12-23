@@ -147,6 +147,8 @@ public class ProjectileAuraModule extends Module {
     private static volatile long lastAutoFireNanos;
     private static volatile boolean routePriorityActive;
     private final Set<UUID> oneClickTargets = new HashSet<>();
+    private boolean normalShiftForced;
+    private boolean previousShiftState;
 
     public static boolean hasRoutePriority() {
         return routePriorityActive;
@@ -310,8 +312,28 @@ public class ProjectileAuraModule extends Module {
     @Override public void onDeactivate() {
         routePriorityActive = false;
         oneClickTargets.clear();
-        if (mc.options != null) mc.options.keyShift.setDown(false);
+        restoreNormalShift();
         resetTarget();
+    }
+
+    private void updateNormalShift() {
+        boolean shouldForce = autoShift.get() && autoShiftMode.get() == AutoShiftMode.Normal;
+        if (shouldForce && !normalShiftForced) {
+            previousShiftState = mc.options.keyShift.isDown();
+            normalShiftForced = true;
+        }
+
+        if (shouldForce) {
+            mc.options.keyShift.setDown(true);
+        } else {
+            restoreNormalShift();
+        }
+    }
+
+    private void restoreNormalShift() {
+        if (!normalShiftForced || mc.options == null) return;
+        mc.options.keyShift.setDown(previousShiftState);
+        normalShiftForced = false;
     }
 
     private void resetTarget() {
@@ -427,8 +449,8 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
         }
 
         // Normal mode uses Minecraft's actual local sneak state and animation.
-        // Release it when disabled or when switching back to packet mode.
-        mc.options.keyShift.setDown(autoShift.get() && autoShiftMode.get() == AutoShiftMode.Normal);
+        // Preserve and restore the key state that was active before forcing it.
+        updateNormalShift();
 
         learnVisibleVariants();
         List<String> filters = normalizedNamePriorities();
