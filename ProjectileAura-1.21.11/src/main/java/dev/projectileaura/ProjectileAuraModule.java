@@ -2,6 +2,7 @@ package dev.projectileaura;
 
 import meteordevelopment.meteorclient.events.entity.EntityRemovedEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
+import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.utils.Utils;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.friends.Friends;
@@ -9,6 +10,8 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.player.PlayerUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
+import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -99,6 +102,11 @@ public class ProjectileAuraModule extends Module {
         .name("rotation-speed").description("Maximum degrees per tick; 180 is almost instant.")
         .defaultValue(12).min(0.01).sliderRange(1, 180).decimalPlaces(2)
         .onSliderRelease().build());
+
+    private final Setting<Boolean> autoShift = attack.add(new BoolSetting.Builder()
+        .name("auto-shift")
+        .description("Spoofs sneaking in outgoing player-input packets while ProjectileAura is active. Does not press your physical Shift key or change the local animation.")
+        .defaultValue(false).build());
 
     private final Setting<Boolean> autoFire = attack.add(new BoolSetting.Builder()
         .name("auto-fire").description("Automatically left-click when correctly aimed at the highest-priority valid enemy.")
@@ -379,6 +387,23 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
             }
         }
         if (changed) namePriorities.set(updated);
+    }
+
+    @EventHandler
+    private void onSendPacket(PacketEvent.Send event) {
+        if (!isActive() || !autoShift.get()) return;
+        if (!(event.packet instanceof ServerboundPlayerInputPacket packet)) return;
+
+        Input input = packet.input();
+        event.packet = new ServerboundPlayerInputPacket(new Input(
+            input.forward(),
+            input.backward(),
+            input.left(),
+            input.right(),
+            input.jump(),
+            true,
+            input.sprint()
+        ));
     }
 
     @EventHandler private void onTick(TickEvent.Pre event) {
