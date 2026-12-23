@@ -2,6 +2,7 @@ package dev.projectileaura;
 
 import meteordevelopment.meteorclient.events.entity.EntityRemovedEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
+import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.utils.Utils;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.friends.Friends;
@@ -9,6 +10,8 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.player.PlayerUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
+import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -100,6 +103,23 @@ public class ProjectileAuraModule extends Module {
         .defaultValue(12).min(0.01).sliderRange(1, 180).decimalPlaces(2)
         .onSliderRelease().build());
 
+    public enum AutoShiftMode {
+        Packet,
+        Normal
+    }
+
+    private final Setting<Boolean> autoShift = attack.add(new BoolSetting.Builder()
+        .name("auto-shift")
+        .description("Automatically sneak while ProjectileAura is active.")
+        .defaultValue(false).build());
+
+    private final Setting<AutoShiftMode> autoShiftMode = attack.add(new EnumSetting.Builder<AutoShiftMode>()
+        .name("auto-shift-mode")
+        .description("Packet sends a player-input packet with sneak enabled or disabled. Normal forces Minecraft's local sneak key state and animation.")
+        .defaultValue(AutoShiftMode.Packet)
+        .visible(autoShift::get)
+        .build());
+
     private final Setting<Boolean> autoFire = attack.add(new BoolSetting.Builder()
         .name("auto-fire").description("Automatically left-click when correctly aimed at the highest-priority valid enemy.")
         .defaultValue(true).build());
@@ -127,6 +147,10 @@ public class ProjectileAuraModule extends Module {
     private static volatile long lastAutoFireNanos;
     private static volatile boolean routePriorityActive;
     private final Set<UUID> oneClickTargets = new HashSet<>();
+    private boolean normalShiftForced;
+    private boolean previousShiftState;
+    private boolean packetShiftForced;
+    private Input lastPlayerInput = new Input(false, false, false, false, false, false, false);
 
     public static boolean hasRoutePriority() {
         return routePriorityActive;
@@ -290,7 +314,59 @@ public class ProjectileAuraModule extends Module {
     @Override public void onDeactivate() {
         routePriorityActive = false;
         oneClickTargets.clear();
+        restoreNormalShift();
+        releasePacketShift();
         resetTarget();
+    }
+
+    private void updateNormalShift() {
+        boolean shouldForce = autoShift.get() && autoShiftMode.get() == AutoShiftMode.Normal;
+        if (shouldForce && !normalShiftForced) {
+            previousShiftState = mc.options.keyShift.isDown();
+            normalShiftForced = true;
+        }
+
+        if (shouldForce) {
+            mc.options.keyShift.setDown(true);
+        } else {
+            restoreNormalShift();
+        }
+    }
+
+    // Sneak is part of the player-input packet in Minecraft 1.21.11.
+    // Send a fresh input packet when Packet mode changes state instead of waiting
+    // for vanilla to emit the next input update.
+    private void updatePacketShift() {
+        boolean shouldForce = autoShift.get() && autoShiftMode.get() == AutoShiftMode.Packet;
+        if (shouldForce == packetShiftForced) return;
+        if (mc.player == null || mc.getConnection() == null) {
+            packetShiftForced = false;
+            return;
+        }
+
+        Input input = lastPlayerInput;
+        mc.getConnection().send(new ServerboundPlayerInputPacket(new Input(
+            input.forward(), input.backward(), input.left(), input.right(),
+            input.jump(), shouldForce, input.sprint()
+        )));
+        packetShiftForced = shouldForce;
+    }
+
+    private void releasePacketShift() {
+        if (packetShiftForced && mc.player != null && mc.getConnection() != null) {
+            Input input = lastPlayerInput;
+            mc.getConnection().send(new ServerboundPlayerInputPacket(new Input(
+                input.forward(), input.backward(), input.left(), input.right(),
+                input.jump(), false, input.sprint()
+            )));
+        }
+        packetShiftForced = false;
+    }
+
+    private void restoreNormalShift() {
+        if (!normalShiftForced || mc.options == null) return;
+        mc.options.keyShift.setDown(previousShiftState);
+        normalShiftForced = false;
     }
 
     private void resetTarget() {
@@ -381,12 +457,35 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
         if (changed) namePriorities.set(updated);
     }
 
+    @EventHandler
+    private void onSendPacket(PacketEvent.Send event) {
+        if (!isActive() || !autoShift.get() || autoShiftMode.get() != AutoShiftMode.Packet) return;
+        if (!(event.packet instanceof ServerboundPlayerInputPacket packet)) return;
+
+        Input input = packet.input();
+        lastPlayerInput = input;
+        event.packet = new ServerboundPlayerInputPacket(new Input(
+            input.forward(),
+            input.backward(),
+            input.left(),
+            input.right(),
+            input.jump(),
+            true,
+            input.sprint()
+        ));
+    }
+
     @EventHandler private void onTick(TickEvent.Pre event) {
+        updatePacketShift();
         if (mc.player == null || mc.level == null) {
             routePriorityActive = false;
             resetTarget();
             return;
         }
+
+        // Normal mode uses Minecraft's actual local sneak state and animation.
+        // Preserve and restore the key state that was active before forcing it.
+        updateNormalShift();
 
         learnVisibleVariants();
         List<String> filters = normalizedNamePriorities();
