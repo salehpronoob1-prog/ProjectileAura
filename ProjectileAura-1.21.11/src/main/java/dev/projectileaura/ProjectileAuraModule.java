@@ -11,6 +11,7 @@ import meteordevelopment.meteorclient.utils.player.PlayerUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -115,7 +116,7 @@ public class ProjectileAuraModule extends Module {
 
     private final Setting<AutoShiftMode> autoShiftMode = attack.add(new EnumSetting.Builder<AutoShiftMode>()
         .name("auto-shift-mode")
-        .description("Packet rewrites outgoing player-input packets. Normal forces Minecraft's local sneak key state and animation.")
+        .description("Packet sends explicit server sneak start/stop commands and preserves sneak in outgoing input packets. Normal forces Minecraft's local sneak key state and animation.")
         .defaultValue(AutoShiftMode.Packet)
         .visible(autoShift::get)
         .build());
@@ -149,6 +150,7 @@ public class ProjectileAuraModule extends Module {
     private final Set<UUID> oneClickTargets = new HashSet<>();
     private boolean normalShiftForced;
     private boolean previousShiftState;
+    private boolean packetShiftForced;
 
     public static boolean hasRoutePriority() {
         return routePriorityActive;
@@ -313,6 +315,7 @@ public class ProjectileAuraModule extends Module {
         routePriorityActive = false;
         oneClickTargets.clear();
         restoreNormalShift();
+        releasePacketShift();
         resetTarget();
     }
 
@@ -328,6 +331,35 @@ public class ProjectileAuraModule extends Module {
         } else {
             restoreNormalShift();
         }
+    }
+
+    // Packet mode must not wait for Minecraft to emit an input packet.
+    // These explicit commands update the server's sneak state immediately.
+    private void updatePacketShift() {
+        boolean shouldForce = autoShift.get() && autoShiftMode.get() == AutoShiftMode.Packet;
+        if (shouldForce == packetShiftForced) return;
+        if (mc.player == null || mc.getConnection() == null) {
+            packetShiftForced = false;
+            return;
+        }
+
+        mc.getConnection().send(new ServerboundPlayerCommandPacket(
+            mc.player,
+            shouldForce
+                ? ServerboundPlayerCommandPacket.Action.PRESS_SHIFT_KEY
+                : ServerboundPlayerCommandPacket.Action.RELEASE_SHIFT_KEY
+        ));
+        packetShiftForced = shouldForce;
+    }
+
+    private void releasePacketShift() {
+        if (packetShiftForced && mc.player != null && mc.getConnection() != null) {
+            mc.getConnection().send(new ServerboundPlayerCommandPacket(
+                mc.player,
+                ServerboundPlayerCommandPacket.Action.RELEASE_SHIFT_KEY
+            ));
+        }
+        packetShiftForced = false;
     }
 
     private void restoreNormalShift() {
@@ -442,6 +474,7 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
     }
 
     @EventHandler private void onTick(TickEvent.Pre event) {
+        updatePacketShift();
         if (mc.player == null || mc.level == null) {
             routePriorityActive = false;
             resetTarget();
