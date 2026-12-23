@@ -11,7 +11,6 @@ import meteordevelopment.meteorclient.utils.player.PlayerUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
-import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -116,7 +115,7 @@ public class ProjectileAuraModule extends Module {
 
     private final Setting<AutoShiftMode> autoShiftMode = attack.add(new EnumSetting.Builder<AutoShiftMode>()
         .name("auto-shift-mode")
-        .description("Packet sends explicit server sneak start/stop commands and preserves sneak in outgoing input packets. Normal forces Minecraft's local sneak key state and animation.")
+        .description("Packet sends a player-input packet with sneak enabled or disabled. Normal forces Minecraft's local sneak key state and animation.")
         .defaultValue(AutoShiftMode.Packet)
         .visible(autoShift::get)
         .build());
@@ -151,6 +150,7 @@ public class ProjectileAuraModule extends Module {
     private boolean normalShiftForced;
     private boolean previousShiftState;
     private boolean packetShiftForced;
+    private Input lastPlayerInput = new Input(false, false, false, false, false, false, false);
 
     public static boolean hasRoutePriority() {
         return routePriorityActive;
@@ -333,8 +333,9 @@ public class ProjectileAuraModule extends Module {
         }
     }
 
-    // Packet mode must not wait for Minecraft to emit an input packet.
-    // These explicit commands update the server's sneak state immediately.
+    // Sneak is part of the player-input packet in Minecraft 1.21.11.
+    // Send a fresh input packet when Packet mode changes state instead of waiting
+    // for vanilla to emit the next input update.
     private void updatePacketShift() {
         boolean shouldForce = autoShift.get() && autoShiftMode.get() == AutoShiftMode.Packet;
         if (shouldForce == packetShiftForced) return;
@@ -343,21 +344,21 @@ public class ProjectileAuraModule extends Module {
             return;
         }
 
-        mc.getConnection().send(new ServerboundPlayerCommandPacket(
-            mc.player,
-            shouldForce
-                ? ServerboundPlayerCommandPacket.Action.PRESS_SHIFT_KEY
-                : ServerboundPlayerCommandPacket.Action.RELEASE_SHIFT_KEY
-        ));
+        Input input = lastPlayerInput;
+        mc.getConnection().send(new ServerboundPlayerInputPacket(new Input(
+            input.forward(), input.backward(), input.left(), input.right(),
+            input.jump(), shouldForce, input.sprint()
+        )));
         packetShiftForced = shouldForce;
     }
 
     private void releasePacketShift() {
         if (packetShiftForced && mc.player != null && mc.getConnection() != null) {
-            mc.getConnection().send(new ServerboundPlayerCommandPacket(
-                mc.player,
-                ServerboundPlayerCommandPacket.Action.RELEASE_SHIFT_KEY
-            ));
+            Input input = lastPlayerInput;
+            mc.getConnection().send(new ServerboundPlayerInputPacket(new Input(
+                input.forward(), input.backward(), input.left(), input.right(),
+                input.jump(), false, input.sprint()
+            )));
         }
         packetShiftForced = false;
     }
@@ -462,6 +463,7 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
         if (!(event.packet instanceof ServerboundPlayerInputPacket packet)) return;
 
         Input input = packet.input();
+        lastPlayerInput = input;
         event.packet = new ServerboundPlayerInputPacket(new Input(
             input.forward(),
             input.backward(),
