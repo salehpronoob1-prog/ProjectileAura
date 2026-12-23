@@ -103,10 +103,22 @@ public class ProjectileAuraModule extends Module {
         .defaultValue(12).min(0.01).sliderRange(1, 180).decimalPlaces(2)
         .onSliderRelease().build());
 
+    public enum AutoShiftMode {
+        Packet,
+        Normal
+    }
+
     private final Setting<Boolean> autoShift = attack.add(new BoolSetting.Builder()
         .name("auto-shift")
-        .description("Spoofs sneaking in outgoing player-input packets while ProjectileAura is active. Does not press your physical Shift key or change the local animation.")
+        .description("Automatically sneak while ProjectileAura is active.")
         .defaultValue(false).build());
+
+    private final Setting<AutoShiftMode> autoShiftMode = attack.add(new EnumSetting.Builder<AutoShiftMode>()
+        .name("auto-shift-mode")
+        .description("Packet rewrites outgoing player-input packets. Normal forces Minecraft's local sneak key state and animation.")
+        .defaultValue(AutoShiftMode.Packet)
+        .visible(autoShift::get)
+        .build());
 
     private final Setting<Boolean> autoFire = attack.add(new BoolSetting.Builder()
         .name("auto-fire").description("Automatically left-click when correctly aimed at the highest-priority valid enemy.")
@@ -298,6 +310,7 @@ public class ProjectileAuraModule extends Module {
     @Override public void onDeactivate() {
         routePriorityActive = false;
         oneClickTargets.clear();
+        if (mc.options != null) mc.options.keyShift.setDown(false);
         resetTarget();
     }
 
@@ -391,7 +404,7 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
 
     @EventHandler
     private void onSendPacket(PacketEvent.Send event) {
-        if (!isActive() || !autoShift.get()) return;
+        if (!isActive() || !autoShift.get() || autoShiftMode.get() != AutoShiftMode.Packet) return;
         if (!(event.packet instanceof ServerboundPlayerInputPacket packet)) return;
 
         Input input = packet.input();
@@ -412,6 +425,10 @@ private LivingEntity selectPriorityTarget(List<String> filters, double limitSqua
             resetTarget();
             return;
         }
+
+        // Normal mode uses Minecraft's actual local sneak state and animation.
+        // Release it when disabled or when switching back to packet mode.
+        mc.options.keyShift.setDown(autoShift.get() && autoShiftMode.get() == AutoShiftMode.Normal);
 
         learnVisibleVariants();
         List<String> filters = normalizedNamePriorities();
