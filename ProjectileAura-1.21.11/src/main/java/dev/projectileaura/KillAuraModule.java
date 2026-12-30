@@ -124,7 +124,6 @@ public final class KillAuraModule extends Module {
         target = selectTarget();
         if (target == null) {
             targetId = null;
-            lastGoal = null;
             clearBaritoneGoal();
             attackTimer = 0;
             return;
