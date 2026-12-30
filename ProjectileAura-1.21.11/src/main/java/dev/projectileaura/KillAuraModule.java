@@ -218,9 +218,9 @@ public final class KillAuraModule extends Module {
 
     private static String normalizeName(String raw) {
         if (raw == null) return "";
-        String value = raw.replaceAll("(?i)\\\\s*[0-9][0-9,.]*\\\\s*[KMBTQ]?\\\\s*/\\\\s*[0-9][0-9,.]*\\\\s*[KMBTQ]?.*$", "");
-        return value.replaceAll("[^\\\\p{L}\\\\p{N}\\\\s'’-]", " ")
-            .replaceAll("\\\\s+", " ").trim().toLowerCase(Locale.ROOT);
+        String value = raw.replaceAll("(?i)\\s*[0-9][0-9,.]*\\s*[KMBTQ]?\\s*/\\s*[0-9][0-9,.]*\\s*[KMBTQ]?.*$", "");
+        return value.replaceAll("[^\\p{L}\\p{N}\\s'’-]", " ")
+            .replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
     }
 
     private static boolean containsWholePhrase(String text, String phrase) {
