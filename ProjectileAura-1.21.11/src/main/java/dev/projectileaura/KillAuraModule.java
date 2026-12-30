@@ -192,11 +192,47 @@ public final class KillAuraModule extends Module {
 
     private static int namePriority(LivingEntity entity, List<String> filters) {
         if (filters.isEmpty()) return 0;
-        String name = entity.getDisplayName().getString().toLowerCase(Locale.ROOT);
+        List<String> names = new ArrayList<>();
+        collectNames(entity, names, new java.util.HashSet<>(), 0);
+        if (names.isEmpty()) names.add(normalizeName(entity.getDisplayName().getString()));
         for (int i = 0; i < filters.size(); i++) {
-            if (name.contains(filters.get(i))) return i;
+            String filter = normalizeName(filters.get(i));
+            for (String name : names) {
+                if (!filter.isEmpty() && containsWholePhrase(name, filter)) return i;
+            }
         }
         return Integer.MAX_VALUE;
+    }
+
+    private static void collectNames(net.minecraft.world.entity.Entity entity, List<String> names,
+                                     Set<UUID> visited, int depth) {
+        if (entity == null || depth > 8 || !visited.add(entity.getUUID())) return;
+        if (entity.getCustomName() != null) {
+            String name = normalizeName(entity.getCustomName().getString());
+            if (!name.isEmpty() && !names.contains(name)) names.add(name);
+        }
+        for (net.minecraft.world.entity.Entity passenger : entity.getPassengers()) {
+            collectNames(passenger, names, visited, depth + 1);
+        }
+    }
+
+    private static String normalizeName(String raw) {
+        if (raw == null) return "";
+        String value = raw.replaceAll("(?i)\\\\s*[0-9][0-9,.]*\\\\s*[KMBTQ]?\\\\s*/\\\\s*[0-9][0-9,.]*\\\\s*[KMBTQ]?.*$", "");
+        return value.replaceAll("[^\\\\p{L}\\\\p{N}\\\\s'’-]", " ")
+            .replaceAll("\\\\s+", " ").trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean containsWholePhrase(String text, String phrase) {
+        int from = 0;
+        while ((from = text.indexOf(phrase, from)) >= 0) {
+            int end = from + phrase.length();
+            boolean left = from == 0 || !Character.isLetterOrDigit(text.codePointBefore(from));
+            boolean right = end == text.length() || !Character.isLetterOrDigit(text.codePointAt(end));
+            if (left && right) return true;
+            from = end;
+        }
+        return false;
     }
 
     private void rotateToward(LivingEntity entity) {
