@@ -228,12 +228,15 @@ public final class KillAuraModule extends Module {
         try {
             Class<?> api = Class.forName("baritone.api.BaritoneAPI");
             Object provider = api.getMethod("getProvider").invoke(null);
-            Object baritone = provider.getClass().getMethod("getPrimaryBaritone").invoke(provider);
+            Class<?> providerApi = Class.forName("baritone.api.IBaritoneProvider");
+            Object baritone = providerApi.getMethod("getPrimaryBaritone").invoke(provider);
             Class<?> goalNear = Class.forName("baritone.api.pathing.goals.GoalNear");
             Constructor<?> constructor = goalNear.getConstructor(BlockPos.class, int.class);
             Object goal = constructor.newInstance(destination, approachDistance.get());
-            Object process = baritone.getClass().getMethod("getCustomGoalProcess").invoke(baritone);
-            Method setGoalAndPath = findMethod(process.getClass(), "setGoalAndPath", 1);
+            Class<?> baritoneApi = Class.forName("baritone.api.IBaritone");
+            Object process = baritoneApi.getMethod("getCustomGoalProcess").invoke(baritone);
+            Class<?> processApi = Class.forName("baritone.api.process.ICustomGoalProcess");
+            Method setGoalAndPath = findMethod(processApi, "setGoalAndPath", 1);
             if (setGoalAndPath == null) throw new NoSuchMethodException("setGoalAndPath");
             setGoalAndPath.invoke(process, goal);
             lastGoal = destination;
@@ -249,9 +252,12 @@ public final class KillAuraModule extends Module {
         try {
             Class<?> api = Class.forName("baritone.api.BaritoneAPI");
             Object provider = api.getMethod("getProvider").invoke(null);
-            Object baritone = provider.getClass().getMethod("getPrimaryBaritone").invoke(provider);
-            Object pathing = baritone.getClass().getMethod("getPathingBehavior").invoke(baritone);
-            Method cancel = findMethod(pathing.getClass(), "cancelEverything", 0);
+            Class<?> providerApi = Class.forName("baritone.api.IBaritoneProvider");
+            Object baritone = providerApi.getMethod("getPrimaryBaritone").invoke(provider);
+            Class<?> baritoneApi = Class.forName("baritone.api.IBaritone");
+            Object pathing = baritoneApi.getMethod("getPathingBehavior").invoke(baritone);
+            Class<?> pathingApi = Class.forName("baritone.api.behavior.IPathingBehavior");
+            Method cancel = findMethod(pathingApi, "cancelEverything", 0);
             if (cancel != null) cancel.invoke(pathing);
         } catch (ReflectiveOperationException | LinkageError ignored) {
             // Baritone may have been unloaded during disconnect or shutdown.
