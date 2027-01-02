@@ -6,7 +6,6 @@ import meteordevelopment.meteorclient.settings.IntSetting;
 import meteordevelopment.meteorclient.settings.Setting;
 import meteordevelopment.meteorclient.settings.SettingGroup;
 import meteordevelopment.meteorclient.systems.modules.Module;
-import meteordevelopment.meteorclient.utils.player.PlayerUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.world.InteractionHand;
@@ -23,7 +22,7 @@ public class PetBattleModule extends Module {
 
     private final Setting<Boolean> autoInteract = general.add(new BoolSetting.Builder()
         .name("auto-interact-players")
-        .description("Aim at and right-click the nearest visible player within normal interaction reach.")
+        .description("Aim at and right-click the nearest player within normal interaction reach, even through blocks.")
         .defaultValue(true).build());
 
     private final Setting<Integer> intervalSeconds = general.add(new IntSetting.Builder()
@@ -38,7 +37,7 @@ public class PetBattleModule extends Module {
 
     public PetBattleModule() {
         super(ProjectileAuraAddon.CATEGORY, "pet-battle",
-            "Right-click nearby players and shift-right-click golden swords in GUIs.");
+            "Right-click nearby players (including through blocks) and shift-right-click golden swords in GUIs.");
     }
 
     @Override
@@ -83,8 +82,7 @@ public class PetBattleModule extends Module {
         for (var entity : mc.level.entitiesForRendering()) {
             if (!(entity instanceof Player player) || player == mc.player
                 || !player.isAlive() || player.isSpectator()
-                || !mc.player.isWithinEntityInteractionRange(player, 0)
-                || !PlayerUtils.canSeeEntity(player)) continue;
+                || !mc.player.isWithinEntityInteractionRange(player, 0)) continue;
 
             double distance = mc.player.distanceToSqr(player);
             if (distance < bestDistance || (distance == bestDistance
@@ -96,6 +94,7 @@ public class PetBattleModule extends Module {
         if (nearest == null) return;
 
         // Aim at the player's torso before interacting with that specific entity.
+        // The interaction attempt does not require client-side line of sight.
         Vec3 direction = nearest.position().add(0, nearest.getBbHeight() * 0.65, 0)
             .subtract(mc.player.getEyePosition());
         double horizontal = Math.hypot(direction.x, direction.z);
@@ -106,8 +105,8 @@ public class PetBattleModule extends Module {
         mc.player.setYRot(yaw);
         mc.player.setXRot(pitch);
 
-        // Normal main-hand entity interaction; never synthesize a global mouse
-        // click or press the sneak key. GUI clicks use a different action below.
+        // Send the normal main-hand entity interaction packet. The server may
+        // still enforce its own range or visibility rules.
         hasInteracted = true;
         lastInteractionAt = now;
         mc.gameMode.interact(mc.player, nearest, InteractionHand.MAIN_HAND);
